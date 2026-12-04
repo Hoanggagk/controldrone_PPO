@@ -9,6 +9,8 @@ tmp/
 
 # Learning results
 experiments/learning/results/save-*
+checkpoints_motor_transfer/
+log_dir/hover_motor_transfer/
 
 # Betaflight
 betaflight_sitl/

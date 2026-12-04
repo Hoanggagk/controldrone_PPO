@@ -28,6 +28,28 @@ Hovering a quacopter with some predefined position using [gym-pybullet-drones](h
 * Training `python train_hover.py`
 * Test pretrained model ` python test_hover.py`
 
+#### ProjectAirSim motor-transfer profile
+
+The original hover and through-gate scripts remain available for their historical checkpoints. The transfer profile trains the 13D, four-rotor policy used by the parent repository's ProjectAirSim environment:
+
+```powershell
+python -m gym_pybullet_drones.learning.motor_train --max-timesteps 1000000 --seed 42
+```
+
+Verify a checkpoint and its schema-9 sidecar without connecting to ProjectAirSim:
+
+```powershell
+python -m gym_pybullet_drones.learning.motor_train `
+  --verify-checkpoint "checkpoints_motor_transfer\<run_id>\final_*.pth"
+```
+
+See [`docs/configurations/MOTOR_TRAIN_PPO_CONFIGURATION.md`](docs/configurations/MOTOR_TRAIN_PPO_CONFIGURATION.md)
+for the active PPO configuration, state/action spaces, reward, curriculum and
+checkpoint semantics. See
+[`docs/KE_HOACH_HUAN_LUYEN_PYBULLET_THU_PROJECTAIRSIM.md`](docs/KE_HOACH_HUAN_LUYEN_PYBULLET_THU_PROJECTAIRSIM.md)
+for the physical-model assumptions, validation gates and ProjectAirSim
+evaluation command.
+
 ### References
 * https://github.com/utiasDSL/gym-pybullet-drones/
 * https://github.com/nikhilbarhate99/PPO-PyTorch

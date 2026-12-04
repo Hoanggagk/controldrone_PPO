@@ -1,4 +1,5 @@
 import os
+import subprocess
 from sys import platform
 import time
 import collections
@@ -118,7 +119,7 @@ class BaseAviary(gym.Env):
         self.HOVER_RPM = np.sqrt(self.GRAVITY / (4*self.KF))
         self.MAX_RPM = np.sqrt((self.THRUST2WEIGHT_RATIO*self.GRAVITY) / (4*self.KF))
         self.MAX_THRUST = (4*self.KF*self.MAX_RPM**2)
-        if self.DRONE_MODEL == DroneModel.CF2X:
+        if self.DRONE_MODEL in [DroneModel.CF2X, DroneModel.PROJECTAIRSIM]:
             self.MAX_XY_TORQUE = (2*self.L*self.KF*self.MAX_RPM**2)/np.sqrt(2)
         elif self.DRONE_MODEL == DroneModel.CF2P:
             self.MAX_XY_TORQUE = (self.L*self.KF*self.MAX_RPM**2)
@@ -242,6 +243,7 @@ class BaseAviary(gym.Env):
 
         # TODO : initialize random number generator with seed
 
+        self._stopVideoRecording()
         p.resetSimulation(physicsClientId=self.CLIENT)
         #### Housekeeping ##########################################
         self._housekeeping()
@@ -416,9 +418,11 @@ class BaseAviary(gym.Env):
     def close(self):
         """Terminates the environment.
         """
-        if self.RECORD and self.GUI:
-            p.stopStateLogging(self.VIDEO_ID, physicsClientId=self.CLIENT)
-        p.disconnect(physicsClientId=self.CLIENT)
+        try:
+            self._stopVideoRecording()
+            self._mergeVideoRecording()
+        finally:
+            p.disconnect(physicsClientId=self.CLIENT)
 
     ################################################################################
 
@@ -526,17 +530,60 @@ class BaseAviary(gym.Env):
         The format of the video output is .mp4, if GUI is True, or .png, otherwise.
 
         """
-        if self.RECORD and self.GUI:
-            VIDEO_FOLDER = os.path.join(self.OUTPUT_FOLDER, "recording_" + datetime.now().strftime("%m.%d.%Y_%H.%M.%S"))
-            os.makedirs(os.path.dirname(VIDEO_FOLDER), exist_ok=True)
+        if self.RECORD and self.GUI and not hasattr(self, "VIDEO_ID"):
+            if not hasattr(self, "VIDEO_FOLDER"):
+                self.VIDEO_FOLDER = os.path.join(self.OUTPUT_FOLDER, "recording_" + datetime.now().strftime("%m.%d.%Y_%H.%M.%S"))
+                self.VIDEO_PATHS = []
+                os.makedirs(self.VIDEO_FOLDER, exist_ok=True)
+            video_path = os.path.join(self.VIDEO_FOLDER, f"segment_{len(self.VIDEO_PATHS):06d}.mp4")
             self.VIDEO_ID = p.startStateLogging(loggingType=p.STATE_LOGGING_VIDEO_MP4,
-                                                fileName=os.path.join(VIDEO_FOLDER, "output.mp4"),
+                                                fileName=video_path,
                                                 physicsClientId=self.CLIENT
                                                 )
-        if self.RECORD and not self.GUI:
+            self.VIDEO_PATHS.append(video_path)
+        if self.RECORD and not self.GUI and not hasattr(self, "IMG_PATH"):
             self.FRAME_NUM = 0
             self.IMG_PATH = os.path.join(self.OUTPUT_FOLDER, "recording_" + datetime.now().strftime("%m.%d.%Y_%H.%M.%S"), '')
             os.makedirs(os.path.dirname(self.IMG_PATH), exist_ok=True)
+
+    ################################################################################
+
+    def _stopVideoRecording(self):
+        """Stops the active GUI video segment, if any."""
+        if self.GUI and hasattr(self, "VIDEO_ID"):
+            p.stopStateLogging(self.VIDEO_ID, physicsClientId=self.CLIENT)
+            del self.VIDEO_ID
+
+    ################################################################################
+
+    def _mergeVideoRecording(self):
+        """Merges GUI video segments into one output.mp4."""
+        if not (self.GUI and hasattr(self, "VIDEO_PATHS")):
+            return
+        video_paths = [path for path in self.VIDEO_PATHS if os.path.isfile(path) and os.path.getsize(path) > 0]
+        if not video_paths:
+            return
+        output_path = os.path.join(self.VIDEO_FOLDER, "output.mp4")
+        if len(video_paths) == 1:
+            os.replace(video_paths[0], output_path)
+            return
+        concat_path = os.path.join(self.VIDEO_FOLDER, "segments.txt")
+        with open(concat_path, "w", encoding="utf-8") as concat_file:
+            concat_file.writelines(f"file '{os.path.basename(path)}'\n" for path in video_paths)
+        try:
+            subprocess.run(
+                ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", os.path.basename(concat_path), "-c", "copy", os.path.basename(output_path)],
+                cwd=self.VIDEO_FOLDER,
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except (FileNotFoundError, subprocess.CalledProcessError) as error:
+            print(f"[WARNING] Could not merge PyBullet video segments: {error}")
+            return
+        os.remove(concat_path)
+        for path in video_paths:
+            os.remove(path)
 
     ################################################################################
 

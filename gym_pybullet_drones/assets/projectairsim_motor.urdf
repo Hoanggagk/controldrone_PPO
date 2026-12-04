@@ -1,0 +1,41 @@
+<?xml version="1.0" ?>
+
+<robot name="projectairsim_motor">
+
+  <!-- KF is inferred from the verified ProjectAirSim hover RPM. KM preserves
+       the ProjectAirSim torque/thrust coefficient ratio and prop diameter. -->
+  <properties arm="0.357796" kf="1.1402879816959829e-7" km="9.524780208314342e-9" thrust2weight="1.5609756097560976" max_speed_kmh="100" gnd_eff_coeff="0" prop_radius="0.1143" drag_coeff_xy="0" drag_coeff_z="0" dw_coeff_1="0" dw_coeff_2="0" dw_coeff_3="0" />
+
+  <link name="base_link">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <mass value="1.22"/>
+      <inertia ixx="0.015245646666666668" ixy="0" ixz="0" iyy="0.016937313333333332" iyz="0" izz="0.03187229333333333"/>
+    </inertial>
+    <visual>
+      <!-- Reuse the CF2X quadcopter mesh shown by train_hover.py. The scale
+           matches its 0.028 m rotor offset to this model's 0.253 m offset. -->
+      <origin rpy="0 0 55" xyz="0 0 0"/>
+      <geometry><mesh filename="./cf2.dae" scale="9.035714 9.035714 9.035714"/></geometry>
+      <material name="grey"><color rgba="0.5 0.5 0.5 1"/></material>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry><cylinder radius="0.36" length="0.04"/></geometry>
+    </collision>
+  </link>
+
+  <!-- ProjectAirSim NED/FRD positions transformed to PyBullet NWU/FLU. -->
+  <link name="prop_fl_link"><inertial><origin rpy="0 0 0" xyz="0.253 0.253 0.01"/><mass value="0"/><inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0"/></inertial></link>
+  <joint name="prop_fl_joint" type="fixed"><parent link="base_link"/><child link="prop_fl_link"/></joint>
+  <link name="prop_fr_link"><inertial><origin rpy="0 0 0" xyz="0.253 -0.253 0.01"/><mass value="0"/><inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0"/></inertial></link>
+  <joint name="prop_fr_joint" type="fixed"><parent link="base_link"/><child link="prop_fr_link"/></joint>
+  <link name="prop_rl_link"><inertial><origin rpy="0 0 0" xyz="-0.253 0.253 0.01"/><mass value="0"/><inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0"/></inertial></link>
+  <joint name="prop_rl_joint" type="fixed"><parent link="base_link"/><child link="prop_rl_link"/></joint>
+  <link name="prop_rr_link"><inertial><origin rpy="0 0 0" xyz="-0.253 -0.253 0.01"/><mass value="0"/><inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0"/></inertial></link>
+  <joint name="prop_rr_joint" type="fixed"><parent link="base_link"/><child link="prop_rr_link"/></joint>
+
+  <link name="center_of_mass_link"><inertial><origin rpy="0 0 0" xyz="0 0 0"/><mass value="0"/><inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0"/></inertial></link>
+  <joint name="center_of_mass_joint" type="fixed"><parent link="base_link"/><child link="center_of_mass_link"/></joint>
+
+</robot>

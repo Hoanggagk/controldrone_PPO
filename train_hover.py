@@ -12,44 +12,79 @@ from gym_pybullet_drones.envs.HoverAviary import HoverAviary
 from gym_pybullet_drones.envs.MultiHoverAviary import MultiHoverAviary
 from gym_pybullet_drones.utils.utils import sync, str2bool
 from gym_pybullet_drones.utils.enums import ObservationType, ActionType
+
+
+def should_record_episode(episode_number, record_every):
+    return episode_number % record_every == 0
+
+
 # init environment
 def train():
-    DEFAULT_GUI = True
-    DEFAULT_RECORD_VIDEO = False
-    DEFAULT_OUTPUT_FOLDER = 'results'
-    DEFAULT_COLAB = False
+    parser = argparse.ArgumentParser(description='Train PPO hover in PyBullet.')
+    gui_group = parser.add_mutually_exclusive_group()
+    gui_group.add_argument('--gui', dest='gui', action='store_true', help='Open PyBullet GUI (default).')
+    gui_group.add_argument('--no-gui', dest='gui', action='store_false', help='Run without PyBullet GUI.')
+    parser.set_defaults(gui=True)
+    parser.add_argument('--record-video', action='store_true', help='Record the simulation video.')
+    parser.add_argument('--record-every', type=int, default=50, help='Record one episode every N episodes (default: 50).')
+    parser.add_argument('--obs', choices=[item.value for item in ObservationType], default='kin')
+    parser.add_argument('--act', choices=[item.value for item in ActionType], default='rpm')
+    parser.add_argument('--max-timesteps', type=int, default=int(3e6))
+    parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--log-dir', default='log_dir')
+    parser.add_argument('--run-num', default='hover_8')
+    parser.add_argument('--action-std', type=float, default=0.6)
+    parser.add_argument('--action-std-decay-rate', type=float, default=0.05)
+    parser.add_argument('--min-action-std', type=float, default=0.1)
+    parser.add_argument('--action-std-decay-freq', type=int, default=int(2.5e5))
+    parser.add_argument('--k-epochs', type=int, default=80)
+    parser.add_argument('--gamma', type=float, default=0.99)
+    parser.add_argument('--eps-clip', type=float, default=0.2)
+    parser.add_argument('--lr-actor', type=float, default=0.0003)
+    parser.add_argument('--lr-critic', type=float, default=0.001)
+    parser.add_argument('--update-episodes', type=int, default=4)
+    parser.add_argument('--print-episodes', type=int, default=10)
+    parser.add_argument('--log-episodes', type=int, default=2)
+    parser.add_argument('--save-model-freq', type=int, default=int(1e5))
+    args = parser.parse_args()
+    if args.record_every <= 0:
+        parser.error('--record-every must be positive.')
+    if args.obs != ObservationType.KIN.value or args.act != ActionType.RPM.value:
+        parser.error('train_hover.py hiện chỉ hỗ trợ --obs kin và --act rpm.')
 
-    DEFAULT_OBS = ObservationType('kin') # 'kin' or 'rgb'
-    DEFAULT_ACT = ActionType('rpm') # 'rpm' or 'pid' or 'vel' or 'one_d_rpm' or 'one_d_pid'
+    default_obs = ObservationType(args.obs)
+    default_act = ActionType(args.act)
 
-
-    env = HoverAviary(obs=DEFAULT_OBS, act=DEFAULT_ACT)
+    env = HoverAviary(
+        gui=args.gui,
+        record=False,
+        obs=default_obs,
+        act=default_act,
+    )
     # init agent
     state_dim = 12
     action_dim = 4
-    action_std = 0.6                    # starting std for action distribution (Multivariate Normal)
-    action_std_decay_rate = 0.05        # linearly decay action_std (action_std = action_std - action_std_decay_rate)
-    min_action_std = 0.1                # minimum action_std (stop decay after action_std <= min_action_std)
-    action_std_decay_freq = int(2.5e5)  # action_std decay frequency (in num timesteps)
+    action_std = args.action_std
+    action_std_decay_rate = args.action_std_decay_rate
+    min_action_std = args.min_action_std
+    action_std_decay_freq = args.action_std_decay_freq
     #####################################################
 
     ################ PPO hyperparameters ################
     #update_timestep = max_ep_len * 4      # update policy every n timesteps
-    max_training_timesteps = int(3e6)   # break training loop if timeteps > max_training_timesteps
-    K_epochs = 80               # update policy for K epochs in one PPO update
+    max_training_timesteps = args.max_timesteps
+    K_epochs = args.k_epochs
+    eps_clip = args.eps_clip
+    gamma = args.gamma
+    lr_actor = args.lr_actor
+    lr_critic = args.lr_critic
 
-    eps_clip = 0.2          # clip parameter for PPO
-    gamma = 0.99            # discount factor
-    lr_actor = 0.0003       # learning rate for actor network
-    lr_critic = 0.001       # learning rate for critic network
-
-    random_seed = 0         # set random seed if required (0 = no random seed)
-    log_dir = "log_dir/"
-    run_num = "hover_8"
-    log_f_name = log_dir + 'PPO_log_' + str(run_num) + ".csv"
-    if not os.path.exists(os.path.join(log_dir, str(run_num))):
-        os.mkdir(os.path.join(log_dir, str(run_num)))
-    checkpoint_path = log_dir + "ppo_drone.pth"
+    log_dir = os.path.abspath(args.log_dir)
+    run_num = args.run_num
+    run_dir = os.path.join(log_dir, str(run_num))
+    log_f_name = os.path.join(log_dir, 'PPO_log_' + str(run_num) + ".csv")
+    os.makedirs(run_dir, exist_ok=True)
+    checkpoint_path = os.path.join(log_dir, "ppo_drone.pth")
 
     print("current logging run number for " + " gym pybulet drone : ", run_num)
     print("logging at : " + log_f_name)
@@ -59,10 +94,10 @@ def train():
     print(env.EPISODE_LEN_SEC)
     print(env.CTRL_FREQ)
     print("step per episode", env.EPISODE_LEN_SEC*env.CTRL_FREQ)
-    update_timestep = env.EPISODE_LEN_SEC*env.CTRL_FREQ * 4
-    print_freq = env.EPISODE_LEN_SEC*env.CTRL_FREQ  * 10        # print avg reward in the interval (in num timesteps)
-    log_freq =  env.EPISODE_LEN_SEC*env.CTRL_FREQ * 2
-    save_model_freq = int(1e5)          # save model frequency (in num timesteps)
+    update_timestep = env.EPISODE_LEN_SEC * env.CTRL_FREQ * args.update_episodes
+    print_freq = env.EPISODE_LEN_SEC * env.CTRL_FREQ * args.print_episodes
+    log_freq = env.EPISODE_LEN_SEC * env.CTRL_FREQ * args.log_episodes
+    save_model_freq = args.save_model_freq
     # printing and logging variables
     print_running_reward = 0
     print_running_episodes = 0
@@ -78,7 +113,12 @@ def train():
     time_step = 0
     i_episode = 0
     while time_step <= max_training_timesteps:
-        obs, info = env.reset(seed=42, options={})
+        env.RECORD = args.record_video and should_record_episode(
+            i_episode + 1, args.record_every
+        )
+        if env.RECORD:
+            print(f"Recording episode {i_episode + 1}")
+        obs, info = env.reset(seed=args.seed, options={})
 
         current_ep_reward = 0
         for i in range((env.EPISODE_LEN_SEC)*env.CTRL_FREQ):
@@ -130,7 +170,7 @@ def train():
             # save model weights
             if time_step % save_model_freq == 0:
                 print("--------------------------------------------------------------------------------------------")
-                checkpoint_path = os.path.join(log_dir, str(run_num), str(i_episode) +"_ppo_drone.pth")
+                checkpoint_path = os.path.join(run_dir, str(i_episode) + "_ppo_drone.pth")
                 print("saving model at : " + checkpoint_path)
                 ppo_agent.save(checkpoint_path)
                 print("model saved")

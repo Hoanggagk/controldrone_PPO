@@ -84,10 +84,10 @@ def test():
     run_num_pretrained = 0      #### set this to load a particular checkpoint num
 
 
-    #checkpoint_path = "log_dir/5/3577_ppo_drone.pth" # hover at 0, 1, 1
-    # checkpoint_path = "log_dir/4/4957_ppo_drone.pth" # hover at 0, 0 , 1
-    # checkpoint_path = "log_dir/6/4436_ppo_drone.pth" # hover at 0, 0 , 1
-    checkpoint_path = "log_dir/hover_8/2309_ppo_drone.pth" # hover with some contrains 
+    #checkpoint_path = "drone-control-using-reinforcement-learning/log_dir/5/3577_ppo_drone.pth" # hover at 0, 1, 1
+    # checkpoint_path = "drone-control-using-reinforcement-learning/log_dir/4/4957_ppo_drone.pth" # hover at 0, 0 , 1
+    # checkpoint_path = "drone-control-using-reinforcement-learning/log_dir/6/4436_ppo_drone.pth" # hover at 0, 0 , 1
+    checkpoint_path = "drone-control-using-reinforcement-learning/log_dir/hover_8/2309_ppo_drone.pth" # hover with some contrains 
     print("loading network from : " + checkpoint_path)
 
     ppo_agent.load(checkpoint_path)
