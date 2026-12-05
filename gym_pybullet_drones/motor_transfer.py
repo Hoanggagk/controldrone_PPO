@@ -14,6 +14,11 @@ WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
 if str(WORKSPACE_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKSPACE_ROOT))
 
+from drone_control.action_spaces.motor_residual.action_mapping import (  # noqa: E402
+    ACTION_MAPPING,
+    ACTION_MAPPING_VERSION,
+    motor_signal_from_action,
+)
 from drone_control.action_spaces.motor_residual.curriculum import (  # noqa: E402
     EpisodeConditions,
     MotorCurriculum,
@@ -37,9 +42,8 @@ ACTUATOR_ORDER = (
     "Prop_RL_actuator",
     "Prop_RR_actuator",
 )
-ACTION_MAPPING = "hover_centered_symmetric_signal_residual"
-ACTION_MAPPING_VERSION = 3
 OBSERVATION_SCHEMA_VERSION = 3
+POLICY_DISTRIBUTION = "mean_tanh_gaussian"
 OBSERVATION_LAYOUT = (
     "x_m", "y_m", "z_m", "roll_rad", "pitch_rad", "yaw_rad",
     "vx_mps", "vy_mps", "vz_mps", "roll_rate_radps",
@@ -68,10 +72,7 @@ def action_to_signal(action: np.ndarray, hover_signal: float) -> np.ndarray:
         raise ValueError("Action contains NaN or infinity")
     if np.any(action < -1.0) or np.any(action > 1.0):
         raise ValueError("Action must be in [-1, 1]")
-    if not 0.0 < hover_signal < 1.0:
-        raise ValueError("Effective hover signal must be in (0, 1)")
-    signal_scale = min(hover_signal, 1.0 - hover_signal)
-    return hover_signal + signal_scale * action
+    return motor_signal_from_action(action, hover_signal)
 
 
 def pybullet_to_ned(vector: np.ndarray) -> np.ndarray:
@@ -90,6 +91,6 @@ __all__ = [
     "ACTION_MAPPING", "ACTION_MAPPING_VERSION", "ACTUATOR_ORDER",
     "DEFAULT_TASK_CONTRACT", "EpisodeConditions", "MotorCurriculum",
     "OBSERVATION_LAYOUT", "OBSERVATION_SCHEMA_VERSION", "RewardConfig",
-    "SuccessTracker", "TaskContract", "WORKSPACE_ROOT", "action_to_signal",
+    "POLICY_DISTRIBUTION", "SuccessTracker", "TaskContract", "WORKSPACE_ROOT", "action_to_signal",
     "load_motor_calibration", "ned_to_pybullet", "pybullet_to_ned",
 ]

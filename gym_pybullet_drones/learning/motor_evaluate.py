@@ -108,6 +108,7 @@ def evaluate(
         "simulator": "pybullet",
         "checkpoint": str(checkpoint_path.resolve()),
         "checkpoint_source_id": metadata.get("source_id"),
+        "policy_distribution": metadata["policy_distribution"],
         "training_reward_version": metadata.get("reward_version"),
         "evaluation_reward_version": ProjectAirSimMotorHoverAviary.REWARD_VERSION,
         "checkpoint_stage": checkpoint_stage,

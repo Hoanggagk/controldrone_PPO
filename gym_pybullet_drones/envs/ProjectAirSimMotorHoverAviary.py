@@ -37,22 +37,23 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
     """Train the 13D, four-motor policy used by ProjectAirSim."""
 
     REWARD_VERSION = MOTOR_REWARD_VERSION
+    _ALLOW_FRACTIONAL_CONTROL_STEPS = True
+    DEFAULT_CONTROL_FREQUENCY_HZ = 50
+    DEFAULT_PHYSICS_FREQUENCY_HZ = 240
     MOTOR_TIME_CONSTANT_SECONDS = 0.005
     ROTOR_YAW_SIGNS = np.array([-1.0, 1.0, 1.0, -1.0])
 
     def __init__(
         self,
         *,
-        pyb_freq: int = 200,
-        ctrl_freq: int = 100,
+        pyb_freq: int = DEFAULT_PHYSICS_FREQUENCY_HZ,
+        ctrl_freq: int = DEFAULT_CONTROL_FREQUENCY_HZ,
         gui: bool = False,
         record: bool = False,
         curriculum: MotorCurriculum | None = None,
         task_contract: TaskContract = DEFAULT_TASK_CONTRACT,
         reward_config: RewardConfig | None = None,
     ) -> None:
-        if pyb_freq % ctrl_freq != 0:
-            raise ValueError("pyb_freq must be divisible by ctrl_freq")
         task_contract.validate()
         self.task_contract = task_contract
         self.reward_config = reward_config or RewardConfig()
@@ -137,6 +138,12 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
         self._observation = self._build_observation()
         return self._observation.copy()
 
+    def _physics_steps_for_control(self) -> int:
+        # Physics ticks at control boundary k are floor(k * PYB_FREQ / CTRL_FREQ).
+        control_step = (self.step_counter * self.CTRL_FREQ + self.PYB_FREQ - 1) // self.PYB_FREQ
+        next_tick = (control_step + 1) * self.PYB_FREQ // self.CTRL_FREQ
+        return next_tick - self.step_counter
+
     def _preprocessAction(self, action: np.ndarray) -> np.ndarray:
         action_array = np.asarray(action, dtype=np.float64)
         if action_array.shape == (1, 4):
@@ -155,7 +162,8 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
         target_signal = action_to_signal(applied_action, effective_hover)
         target_rpm = self.max_rpm * np.sqrt(target_signal)
         tau = self.MOTOR_TIME_CONSTANT_SECONDS * self.motor_time_constant_scale
-        alpha = 1.0 - math.exp(-self.dt / tau)
+        interval = self._physics_steps_for_control() * self.PYB_TIMESTEP
+        alpha = 1.0 - math.exp(-interval / tau)
         # shortcut: update lag once per control step; move it into each physics
         # substep if open-loop identification shows a material mismatch.
         self.current_rpm += alpha * (target_rpm - self.current_rpm)
@@ -263,7 +271,7 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
         return self._termination_reason is not None
 
     def _computeTruncated(self) -> bool:
-        next_steps = self.step_counter + self.PYB_STEPS_PER_CTRL
+        next_steps = self.step_counter + self._physics_steps_for_control()
         return (
             self._termination_reason is None
             and next_steps >= round(self.task_contract.motor_episode_seconds * self.PYB_FREQ)

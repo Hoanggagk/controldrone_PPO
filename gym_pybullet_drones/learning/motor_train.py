@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import argparse
 import csv
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 import hashlib
 from importlib.metadata import PackageNotFoundError, version
 import json
+import math
 from pathlib import Path
 import platform
 from typing import Any
@@ -23,13 +24,16 @@ from gym_pybullet_drones.motor_transfer import (
     ACTION_MAPPING,
     ACTION_MAPPING_VERSION,
     ACTUATOR_ORDER,
+    DEFAULT_TASK_CONTRACT,
     MotorCurriculum,
     OBSERVATION_LAYOUT,
     OBSERVATION_SCHEMA_VERSION,
+    POLICY_DISTRIBUTION,
     WORKSPACE_ROOT,
 )
 
-from drone_control.algorithms.ppo import PPO, TANH_SQUASHED_GAUSSIAN
+from drone_control.algorithms.ppo import PPO
+from drone_control.action_spaces.motor_residual.curriculum import default_motor_curriculum
 from drone_control.action_spaces.motor_residual.monitoring import TrainingMonitor
 
 
@@ -40,23 +44,25 @@ LOG_ROOT = PROJECT_ROOT / "log_dir" / "hover_motor_transfer"
 CHECKPOINT_ROOT = PROJECT_ROOT / "checkpoints_motor_transfer"
 
 CHECKPOINT_SCHEMA_VERSION = 9
-POLICY_DISTRIBUTION = TANH_SQUASHED_GAUSSIAN
-ACTION_CORRELATION = 0.5
+ACTION_CORRELATION = 0.20
 ACTION_STD_INIT = 0.6
-ACTION_STD_DECAY_RATE = 0.05
+ACTION_STD_DECAY_RATE = 0.10
 ACTION_STD_DECAY_FREQ_TIMESTEPS = 250_000
 MIN_ACTION_STD = 0.1
 MAX_TRAINING_TIMESTEPS = 1_000_000
 UPDATE_TIMESTEP = 2_000
 SAVE_MODEL_FREQ = 100_000
-STEPS_PER_EPISODE = 1_000
+STEPS_PER_EPISODE = round(
+    DEFAULT_TASK_CONTRACT.motor_episode_seconds
+    * ProjectAirSimMotorHoverAviary.DEFAULT_CONTROL_FREQUENCY_HZ
+)
 K_EPOCHS = 80
 EPS_CLIP = 0.2
 GAMMA = 0.995
-LR_ACTOR = 3e-5
+LR_ACTOR = 3e-4
 LR_CRITIC = 3e-4
 GAE_LAMBDA = 0.975
-TARGET_KL = 0.01
+TARGET_KL = None
 MONITOR_EVERY_EPISODES = 10
 MONITOR_ROLLING_WINDOW = 20
 RECORD_EVERY_EPISODES = 50
@@ -91,6 +97,20 @@ def summarize_motor_logs(
     return summary
 
 
+def make_training_curriculum(*, initial_stage: int = 0, seed: int | None = None) -> MotorCurriculum:
+    stages = tuple(
+        replace(
+            stage,
+            min_survival_rate=0.85,
+            min_success_rate=0.70,
+            max_position_rmse_m=0.70 if stage.name == "takeoff" else 0.35,
+            max_attitude_rmse_rad=math.radians(15.0),
+        )
+        for stage in default_motor_curriculum()
+    )
+    return MotorCurriculum(stages=stages, initial_stage=initial_stage, seed=seed)
+
+
 def make_agent() -> PPO:
     return PPO(
         STATE_DIM,
@@ -120,6 +140,7 @@ def source_fingerprint() -> str:
         WORKSPACE_ROOT / "sim_config" / "scene_basic_drone_motor.jsonc",
         WORKSPACE_ROOT / "sim_config" / "robot_quadrotor_motor.jsonc",
         WORKSPACE_ROOT / "drone_control" / "algorithms" / "ppo.py",
+        WORKSPACE_ROOT / "drone_control" / "action_spaces" / "motor_residual" / "action_mapping.py",
         WORKSPACE_ROOT / "drone_control" / "action_spaces" / "motor_residual" / "reward.py",
     )
     for path in paths:
@@ -274,8 +295,7 @@ def deterministic_action(agent: PPO, observation: np.ndarray) -> np.ndarray:
     policy = agent.policy_old
     device = next(policy.parameters()).device
     state = torch.as_tensor(observation, dtype=torch.float32, device=device)
-    mean = policy.actor(policy.state_norm(state))
-    action = policy._squash_action(mean).cpu().numpy()
+    action = policy.act_deterministic(state).cpu().numpy()
     if action.shape != (ACTION_DIM,) or not np.all(np.isfinite(action)):
         raise ValueError("Checkpoint produced an invalid deterministic action")
     return action
@@ -323,7 +343,7 @@ def train(
     log_dir.mkdir(parents=True, exist_ok=False)
     checkpoint_dir.mkdir(parents=True, exist_ok=False)
 
-    curriculum = MotorCurriculum(
+    curriculum = make_training_curriculum(
         initial_stage=int(resume_metadata["curriculum"]["stage_index"])
         if resume_metadata is not None else 0,
         seed=seed,
@@ -381,7 +401,8 @@ def train(
                 motor_signals: list[np.ndarray] = []
                 step_count = 0
                 for step_count in range(1, STEPS_PER_EPISODE + 1):
-                    action = agent.select_action(observation)
+                    raw_action = agent.select_action(observation)
+                    action = np.clip(raw_action, -1.0, 1.0)
                     actions.append(np.asarray(action, dtype=np.float64))
                     next_observation, reward, terminated, truncated, final_info = env.step(action)
                     applied_actions.append(

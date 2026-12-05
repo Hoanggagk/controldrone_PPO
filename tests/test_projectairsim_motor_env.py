@@ -22,9 +22,9 @@ class ProjectAirSimMotorEnvTests(unittest.TestCase):
         self.assertEqual(self.env.action_space.shape, (4,))
         self.assertTrue(self.env.observation_space.contains(observation))
         np.testing.assert_allclose(observation[:3], [0.0, 0.0, -2.0], atol=1e-6)
-        self.assertEqual(self.env.PYB_FREQ, 200)
-        self.assertEqual(self.env.CTRL_FREQ, 100)
-        self.assertAlmostEqual(info["control_dt_seconds"], 0.01)
+        self.assertEqual(self.env.PYB_FREQ, 240)
+        self.assertEqual(self.env.CTRL_FREQ, 50)
+        self.assertAlmostEqual(info["control_dt_seconds"], 0.02)
 
         next_observation, reward, terminated, truncated, info = self.env.step(
             np.zeros(4, dtype=np.float32)
@@ -34,7 +34,7 @@ class ProjectAirSimMotorEnvTests(unittest.TestCase):
         self.assertTrue(np.isfinite(reward))
         self.assertFalse(terminated)
         self.assertFalse(truncated)
-        self.assertEqual(self.env.step_counter, 2)
+        self.assertEqual(self.env.step_counter, 4)
         self.assertEqual(info["motor_rpm"].shape, (4,))
         self.assertTrue(np.all(info["motor_rpm"] > 0.0))
 
@@ -75,11 +75,36 @@ class ProjectAirSimMotorEnvTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"\[-1, 1\]"):
             self.env.step(np.array([1.1, 0.0, 0.0, 0.0], dtype=np.float32))
 
+    def test_clipped_gaussian_sample_reaches_motor_boundary(self):
+        self.env.reset(seed=4)
+        raw = np.array([-1.5, 0.0, 1.7, 0.25], dtype=np.float32)
+        action = np.clip(raw, -1.0, 1.0)
+        _, _, _, _, info = self.env.step(action)
+        np.testing.assert_array_equal(info["requested_action"], action)
+        np.testing.assert_allclose(
+            info["motor_signal"],
+            self.env.hover_control_signal + 0.05 * action,
+            rtol=1e-7,
+        )
+
+    def test_fractional_substeps_keep_one_second_at_240_ticks(self):
+        self.env.reset(seed=5)
+        ticks = []
+        for _ in range(50):
+            before = self.env.step_counter
+            self.env.step(np.zeros(4, dtype=np.float32))
+            ticks.append(self.env.step_counter - before)
+        self.assertEqual(ticks, [4, 5, 5, 5, 5] * 10)
+        self.assertEqual(self.env.step_counter, 240)
+        self.env.reset(seed=5)
+        self.assertEqual(self.env._physics_steps_for_control(), 4)
+
     def test_timeout_is_reported_separately_from_failure(self):
         self.env.reset(seed=5)
-        self.env.step_counter = round(
-            self.env.task_contract.motor_episode_seconds * self.env.PYB_FREQ
-        ) - self.env.PYB_STEPS_PER_CTRL
+        last_control_boundary = round(
+            self.env.task_contract.motor_episode_seconds * self.env.CTRL_FREQ
+        ) - 1
+        self.env.step_counter = last_control_boundary * self.env.PYB_FREQ // self.env.CTRL_FREQ
         self.assertTrue(self.env._computeTruncated())
         self.assertEqual(self.env._computeInfo()["termination_reason"], "timeout")
 
@@ -104,7 +129,7 @@ class ProjectAirSimMotorEnvTests(unittest.TestCase):
         observation = start
         terminated = truncated = False
         info = {}
-        for _ in range(200):
+        for _ in range(100):
             observation, _, terminated, truncated, info = self.env.step(
                 np.zeros(4, dtype=np.float32)
             )

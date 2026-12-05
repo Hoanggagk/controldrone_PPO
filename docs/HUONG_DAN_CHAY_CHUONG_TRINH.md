@@ -266,7 +266,7 @@ repository cha.
 ### Checkpoint bị báo không tương thích
 
 Kiểm tra file `.pth.json` cạnh checkpoint. Motor-transfer yêu cầu schema 9,
-state 13D, action 4D, observation schema 3 và action mapping version 3.
+state 13D, action 4D, observation schema 3 và action mapping version 5.
 `--resume`, `--verify-checkpoint` và evaluator ProjectAirSim còn kiểm tra
 reward version hiện hành.
 

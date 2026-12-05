@@ -1,4 +1,5 @@
 import json
+import math
 import runpy
 from types import SimpleNamespace
 from pathlib import Path
@@ -7,12 +8,13 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+import torch
 
 from gym_pybullet_drones.envs.BaseAviary import BaseAviary
 from gym_pybullet_drones.envs.ProjectAirSimMotorHoverAviary import (
     ProjectAirSimMotorHoverAviary,
 )
-from gym_pybullet_drones.learning import motor_evaluate
+from gym_pybullet_drones.learning import motor_evaluate, motor_train
 from gym_pybullet_drones.learning.motor_train import (
     ACTION_STD_DECAY_FREQ_TIMESTEPS,
     ACTION_STD_DECAY_RATE,
@@ -27,6 +29,7 @@ from gym_pybullet_drones.learning.motor_train import (
     RECORD_EVERY_EPISODES,
     MIN_ACTION_STD,
     MOTOR_LOG_FIELDS,
+    STEPS_PER_EPISODE,
     UPDATE_TIMESTEP,
     build_checkpoint_metadata,
     make_agent,
@@ -132,16 +135,40 @@ class MotorTransferTests(unittest.TestCase):
 
     def test_pybullet_motor_profile_matches_projectairsim_training(self):
         self.assertEqual(ACTION_STD_INIT, 0.6)
-        self.assertEqual(ACTION_CORRELATION, 0.5)
-        self.assertEqual(ACTION_STD_DECAY_RATE, 0.05)
+        self.assertEqual(ACTION_CORRELATION, 0.20)
+        agent = make_agent()
+        self.assertEqual(agent.policy.action_correlation, 0.20)
+        self.assertEqual(agent.policy_old.action_correlation, 0.20)
+        self.assertEqual(ACTION_STD_DECAY_RATE, 0.10)
         self.assertEqual(ACTION_STD_DECAY_FREQ_TIMESTEPS, 250_000)
         self.assertEqual(MIN_ACTION_STD, 0.1)
         self.assertEqual(UPDATE_TIMESTEP, 2_000)
+        self.assertEqual(STEPS_PER_EPISODE, 500)
         self.assertEqual(K_EPOCHS, 80)
         self.assertEqual(EPS_CLIP, 0.2)
-        self.assertEqual(LR_ACTOR, 3e-5)
+        self.assertEqual(LR_ACTOR, 3e-4)
+        self.assertEqual(agent.optimizer.param_groups[0]["lr"], 3e-4)
+        self.assertEqual(agent.optimizer.param_groups[1]["lr"], 3e-4)
+        self.assertIsNone(agent.target_kl)
         self.assertEqual(MONITOR_EVERY_EPISODES, 10)
         self.assertEqual(MONITOR_ROLLING_WINDOW, 20)
+
+    def test_pybullet_curriculum_accepts_the_relaxed_takeoff_thresholds(self):
+        curriculum = motor_train.make_training_curriculum(seed=7)
+        shared = MotorCurriculum(seed=7)
+        for episode in range(20):
+            metrics = {
+                "survived": episode < 17,
+                "success": episode < 14,
+                "position_errors_m": np.array([0.65]),
+                "attitude_errors_rad": np.array([math.radians(14.0)]),
+            }
+            curriculum.record_episode(**metrics)
+            shared.record_episode(**metrics)
+            self.assertEqual(curriculum.can_advance(), episode == 19)
+        self.assertFalse(shared.can_advance())
+        self.assertTrue(curriculum.advance_if_ready())
+        self.assertEqual(curriculum.current_stage.max_position_rmse_m, 0.35)
 
     def test_frame_transform_is_involutive(self):
         vector = np.array([1.0, -2.0, 3.0])
@@ -152,12 +179,18 @@ class MotorTransferTests(unittest.TestCase):
     def test_action_mapping_matches_projectairsim_calibration(self):
         calibration = load_motor_calibration()
         hover = calibration["hover_control_signal"]
-        scale = min(hover, 1.0 - hover)
+        scale = 0.05
         signal = action_to_signal(np.array([-1.0, 0.0, 1.0, 0.5]), hover)
         np.testing.assert_allclose(
             signal,
             [hover - scale, hover, hover + scale, hover + 0.5 * scale],
         )
+
+    def test_fixed_scale_requires_hover_signal_headroom(self):
+        for hover in (0.049, 0.951):
+            with self.subTest(hover=hover):
+                with self.assertRaisesRegex(ValueError, "Effective hover signal"):
+                    action_to_signal(np.zeros(4), hover)
 
     def test_motor_log_summary_keeps_fl_fr_rl_rr_columns(self):
         actions = [np.zeros(4), np.array([0.2, 0.4, 0.6, 0.8])]
@@ -178,9 +211,9 @@ class MotorTransferTests(unittest.TestCase):
             task_contract=DEFAULT_TASK_CONTRACT,
             reward_config=RewardConfig(),
             REWARD_VERSION=ProjectAirSimMotorHoverAviary.REWARD_VERSION,
-            dt=0.01,
-            PYB_FREQ=200,
-            CTRL_FREQ=100,
+            dt=0.02,
+            PYB_FREQ=240,
+            CTRL_FREQ=50,
             MOTOR_TIME_CONSTANT_SECONDS=0.005,
         )
         curriculum = MotorCurriculum(initial_stage=1, seed=7)
@@ -194,6 +227,15 @@ class MotorTransferTests(unittest.TestCase):
 
             validated = validate_resume_checkpoint(checkpoint)
             verified = verify_checkpoint(checkpoint)
+            sidecar = metadata_path_for(checkpoint)
+            sidecar.write_text(
+                json.dumps({**metadata, "policy_distribution": "tanh_squashed_gaussian"}),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "policy_distribution"):
+                verify_checkpoint(checkpoint)
+            with self.assertRaisesRegex(ValueError, "policy_distribution"):
+                validate_resume_checkpoint(checkpoint)
             metadata["reward_version"] = 7
             metadata["reward_weights"]["attitude_weight"] = 0.10
             metadata_path_for(checkpoint).write_text(
@@ -205,11 +247,13 @@ class MotorTransferTests(unittest.TestCase):
 
         self.assertEqual(CHECKPOINT_SCHEMA_VERSION, 9)
         self.assertEqual(validated["schema_version"], 9)
-        self.assertEqual(validated["action_mapping_version"], 3)
+        self.assertEqual(validated["action_mapping_version"], 5)
         self.assertEqual(validated["reward_version"], 8)
         self.assertEqual(validated["reward_weights"]["attitude_weight"], 0.15)
-        self.assertEqual(validated["ppo_config"]["action_correlation"], 0.5)
+        self.assertEqual(validated["ppo_config"]["action_correlation"], 0.20)
         self.assertEqual(verified["training_simulator"], "gym-pybullet-drones")
+        self.assertEqual(validated["policy_distribution"], "mean_tanh_gaussian")
+        self.assertEqual(report["policy_distribution"], "mean_tanh_gaussian")
         self.assertEqual(report["training_reward_version"], 7)
         self.assertEqual(report["evaluation_reward_version"], 8)
         self.assertEqual(report["stage"], "short_reaching")
@@ -218,6 +262,41 @@ class MotorTransferTests(unittest.TestCase):
         self.assertEqual(report["summary"]["position_rmse_m"], 0.25)
         self.assertEqual(report["summary"]["termination_counts"], {"success": 1, "timeout": 1})
         self.assertEqual([row["seed"] for row in report["episodes"]], [42, 43])
+
+    def test_training_clips_only_the_action_passed_to_environment(self):
+        agent = make_agent()
+        raw = torch.tensor([-1.5, 0.4, 2.0, 0.0], device=next(agent.policy.parameters()).device)
+        observation = np.zeros(13, dtype=np.float32)
+        clipped = np.array([-1.0, 0.4, 1.0, 0.0], dtype=np.float32)
+        with (
+            TemporaryDirectory() as temp_dir,
+            patch.object(motor_train, "ProjectAirSimMotorHoverAviary") as make_env,
+            patch.object(motor_train, "make_agent", return_value=agent),
+            patch.object(motor_train, "build_checkpoint_metadata", return_value={}),
+            patch.object(torch.distributions.MultivariateNormal, "sample", return_value=raw),
+            patch.object(agent, "update") as update,
+        ):
+            env = make_env.return_value
+            env.task_contract = DEFAULT_TASK_CONTRACT
+            env.reset.return_value = observation, {}
+            env.step.return_value = observation, 0.1, False, False, {
+                "applied_action": clipped, "motor_signal": np.full(4, 0.64),
+            }
+            with (
+                patch.object(motor_train, "LOG_ROOT", Path(temp_dir) / "logs"),
+                patch.object(motor_train, "CHECKPOINT_ROOT", Path(temp_dir) / "checkpoints"),
+            ):
+                motor_train.train(max_timesteps=1, monitor_enabled=False)
+        update.assert_called_once()
+        np.testing.assert_array_equal(env.step.call_args.args[0], clipped)
+        torch.testing.assert_close(agent.buffer.actions[0], raw)
+
+    def test_deterministic_action_returns_nonzero_mean_directly(self):
+        agent = make_agent()
+        with torch.no_grad():
+            agent.policy_old.actor[-2].bias.fill_(1.0)
+        action = motor_train.deterministic_action(agent, np.zeros(13, dtype=np.float32))
+        np.testing.assert_allclose(action, np.full(4, np.tanh(1.0)), rtol=1e-6)
 
     def run_mocked_pybullet_evaluation(self, checkpoint: Path, directory: Path) -> dict:
         output = directory / "evaluation.json"
@@ -235,7 +314,7 @@ class MotorTransferTests(unittest.TestCase):
         ):
             make_env.REWARD_VERSION = ProjectAirSimMotorHoverAviary.REWARD_VERSION
             env = make_env.return_value
-            env.dt = 0.01
+            env.dt = 0.02
             env.reset.return_value = observation, {}
 
             def step(action):
@@ -255,11 +334,12 @@ class MotorTransferTests(unittest.TestCase):
                 }
 
             env.step.side_effect = step
-            runpy.run_module("test_motor", run_name="__main__")
+            script = Path(__file__).resolve().parents[1] / "test_motor.py"
+            runpy.run_path(str(script), run_name="__main__")
             self.assertTrue(make_env.call_args.kwargs["gui"])
             self.assertEqual(len(make_env.call_args.kwargs["curriculum"].stages), 1)
             self.assertEqual(sleep.call_count, 2)
-            sleep.assert_called_with(0.04)
+            sleep.assert_called_with(0.08)
             self.assertEqual(env.render.call_count, 2)
             env.close.assert_called_once_with()
         return json.loads(output.read_text(encoding="utf-8"))

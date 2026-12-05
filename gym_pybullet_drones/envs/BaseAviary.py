@@ -19,6 +19,7 @@ from gym_pybullet_drones.utils.enums import DroneModel, Physics, ImageType
 class BaseAviary(gym.Env):
     """Base class for "drone aviary" Gym environments."""
 
+    _ALLOW_FRACTIONAL_CONTROL_STEPS = False
     # metadata = {'render.modes': ['human']}
 
     ################################################################################
@@ -77,7 +78,9 @@ class BaseAviary(gym.Env):
         self.DEG2RAD = np.pi/180
         self.CTRL_FREQ = ctrl_freq
         self.PYB_FREQ = pyb_freq
-        if self.PYB_FREQ % self.CTRL_FREQ != 0:
+        if not 0 < self.CTRL_FREQ <= self.PYB_FREQ:
+            raise ValueError("Control frequency must be positive and at most the physics frequency")
+        if self.PYB_FREQ % self.CTRL_FREQ != 0 and not self._ALLOW_FRACTIONAL_CONTROL_STEPS:
             raise ValueError('[ERROR] in BaseAviary.__init__(), pyb_freq is not divisible by env_freq.')
         self.PYB_STEPS_PER_CTRL = int(self.PYB_FREQ / self.CTRL_FREQ)
         self.CTRL_TIMESTEP = 1. / self.CTRL_FREQ
@@ -258,6 +261,9 @@ class BaseAviary(gym.Env):
 
     ################################################################################
 
+    def _physics_steps_for_control(self):
+        return self.PYB_STEPS_PER_CTRL
+
     def step(self,
              action
              ):
@@ -291,7 +297,11 @@ class BaseAviary(gym.Env):
 
         """
         #### Save PNG video frames if RECORD=True and GUI=False ####
-        if self.RECORD and not self.GUI and self.step_counter%self.CAPTURE_FREQ == 0:
+        if self.RECORD and not self.GUI and (
+            self.step_counter // self.CAPTURE_FREQ >= self.FRAME_NUM
+            if self._ALLOW_FRACTIONAL_CONTROL_STEPS
+            else self.step_counter % self.CAPTURE_FREQ == 0
+        ):
             [w, h, rgb, dep, seg] = p.getCameraImage(width=self.VID_WIDTH,
                                                      height=self.VID_HEIGHT,
                                                      shadow=1,
@@ -342,10 +352,11 @@ class BaseAviary(gym.Env):
         else:
             clipped_action = np.reshape(self._preprocessAction(action), (self.NUM_DRONES, 4))
         #### Repeat for as many as the aggregate physics steps #####
-        for _ in range(self.PYB_STEPS_PER_CTRL):
+        physics_steps = self._physics_steps_for_control()
+        for _ in range(physics_steps):
             #### Update and store the drones kinematic info for certain
             #### Between aggregate steps for certain types of update ###
-            if self.PYB_STEPS_PER_CTRL > 1 and self.PHYSICS in [Physics.DYN, Physics.PYB_GND, Physics.PYB_DRAG, Physics.PYB_DW, Physics.PYB_GND_DRAG_DW]:
+            if physics_steps > 1 and self.PHYSICS in [Physics.DYN, Physics.PYB_GND, Physics.PYB_DRAG, Physics.PYB_DW, Physics.PYB_GND_DRAG_DW]:
                 self._updateAndStoreKinematicInformation()
             #### Step the simulation using the desired physics update ##
             for i in range (self.NUM_DRONES):
@@ -381,7 +392,7 @@ class BaseAviary(gym.Env):
         truncated = self._computeTruncated()
         info = self._computeInfo()
         #### Advance the step counter ##############################
-        self.step_counter = self.step_counter + (1 * self.PYB_STEPS_PER_CTRL)
+        self.step_counter += physics_steps
         return obs, reward, terminated, truncated, info
 
     ################################################################################

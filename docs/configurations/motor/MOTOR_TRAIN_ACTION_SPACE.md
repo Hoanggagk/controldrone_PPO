@@ -21,8 +21,8 @@ Observation 13D → Actor PPO → Action chuẩn hóa 4D → Hàng đợi trễ
 | Thứ tự | `[FL, FR, RL, RR]` |
 | Đơn vị | Không thứ nguyên |
 | Ý nghĩa `a_i = 0` | Rotor nhận tín hiệu hover hiệu dụng làm mục tiêu |
-| Tần số điều khiển / vật lý | 100 Hz / 200 Hz |
-| Action mapping | `hover_centered_symmetric_signal_residual`, version 3 |
+| Tần số điều khiển / vật lý | 50 Hz / 240 Hz |
+| Action mapping | `hover_centered_symmetric_signal_residual`, version 5, `scale = 0,05` |
 
 Đây là lệnh ở cấp rotor. Các thành phần roll, pitch, yaw và vận tốc trong
 observation là dữ liệu phản hồi của drone. Policy phải học phối hợp bốn rotor
@@ -47,24 +47,24 @@ sang `float64` để kiểm tra và tính toán. Shape khác `(4,)` sau bước 
 
 ### Actor sinh action như thế nào
 
-Observation 13D đi qua `LayerNorm(13)`, hai lớp ẩn 64 nút dùng `Tanh` và lớp
-output tuyến tính 4 chiều. Lớp output được khởi tạo với weight và bias bằng
-0, nên mean ban đầu của bốn chiều đều bằng 0.
+Actor nhận trực tiếp observation 13D qua hai lớp ẩn 64 nút dùng `Tanh`,
+rồi dùng `Linear(64, 4)` và `Tanh` để sinh mean. Lớp Linear cuối khởi
+tạo weight và bias bằng 0 nên mean của bốn chiều ban đầu đều bằng 0.
 
-Trong huấn luyện, `policy_old` sinh mean `mu(s)` và lấy mẫu từ Gaussian đa
-biến bốn chiều trước khi áp dụng `tanh`.
+Trong huấn luyện, `policy_old` lấy mẫu từ Gaussian đa biến bốn chiều.
+Trainer clip mẫu ở ranh giới gọi environment.
 
 ```text
-z ~ Normal_4(mu(s), Sigma)
-a_i = tanh(z_i)
+a_raw ~ Normal_4(mu(s), Sigma)
+a_requested = clip(a_raw, -1.0, 1.0)
 Sigma_ii = sigma^2
-Sigma_ij = 0.50 * sigma^2  với i != j
+Sigma_ij = 0.20 * sigma^2  với i != j
 ```
 
-`sigma` là độ lệch chuẩn của biến trước `tanh`. Tương quan `0,50` cũng
-áp dụng ở miền này. Tương quan dương làm nhiễu thăm dò của các rotor có xu hướng
+`sigma` là độ lệch chuẩn của mẫu Gaussian thô và tương quan `0,20` áp
+dụng trên các cặp thành phần Gaussian. Tương quan dương làm nhiễu thăm dò có xu hướng
 cùng chiều, trong khi policy vẫn có thể phát lệnh khác nhau cho từng rotor.
-Khi đánh giá bằng `motor_evaluate.py`, action xác định là `tanh(mu(s))`.
+Khi đánh giá bằng `motor_evaluate.py`, action xác định là `mu(s)`.
 Một policy mới khởi tạo cho action xác định bằng 0 và vẫn có thể phát action
 khác 0 lúc huấn luyện do lấy mẫu.
 
@@ -73,26 +73,25 @@ khác 0 lúc huấn luyện do lấy mẫu.
 | Global timestep | `action_std` sau lần giảm tại mốc đó |
 | ---: | ---: |
 | 0 | 0,60 |
-| 250.000 | 0,55 |
-| 500.000 | 0,50 |
-| 750.000 | 0,45 |
-| 1.000.000 | 0,40 |
-| 2.500.000 | 0,10 |
+| 250.000 | 0,50 |
+| 500.000 | 0,40 |
+| 750.000 | 0,30 |
+| 1.000.000 | 0,20 |
+| 1.250.000 | 0,10 |
 
-`action_std` giảm `0,05` mỗi `250.000` control step, cập nhật cho cả
+`action_std` giảm `0,10` mỗi `250.000` control step, cập nhật cho cả
 `policy` và `policy_old`, với sàn `0,10`. Lượt chạy mặc định có ngân sách
-`1.000.000` timestep. Mốc `2.500.000` chỉ áp dụng nếu ngân sách của một
+`1.000.000` timestep. Mốc `1.250.000` chỉ áp dụng nếu ngân sách của một
 lượt chạy đủ dài. Tham số exploration, tương quan, kích thước và cận action là cấu
 hình trong mã. CLI có `--max-timesteps` và `--seed` để đặt ngân sách và seed.
 
 ### Action lưu trong PPO
 
-`select_action()` lưu observation, action sau `tanh`, log-probability và value.
-Vector lưu là action policy yêu cầu, kể cả khi environment thực thi action của
-bước trước do trễ. `record_outcome()` lưu reward, trạng thái kết thúc và thông tin
-cần để bootstrap từ observation tiếp theo. PPO dùng biến đổi Jacobian của `tanh`
-cho log-probability. Khi cập nhật, PPO khôi phục biến trước `tanh` từ action đã lưu
-bằng `atanh`, với cận bảo vệ sai số số học sát biên. Trainer cập nhật PPO sau
+`select_action()` lưu observation, mẫu Gaussian thô, log-probability và
+value. PPO tính lại log-probability trực tiếp trên mẫu thô đó. Trainer
+tạo một vector đã clip riêng để gửi vào environment, nơi có thể áp dụng
+trễ action. `record_outcome()` lưu reward, trạng thái kết thúc và thông
+tin cần để bootstrap từ observation tiếp theo. Trainer cập nhật PPO sau
 mỗi 2.000 control step và đồng bộ trọng số mới sang `policy_old`. Hệ số
 `eps_clip = 0,2` áp dụng cho tỷ số xác suất trong PPO loss.
 
@@ -108,23 +107,24 @@ hàng đợi trễ. Tại mỗi bước điều khiển, environment dùng chung
 hệ số `scale` cho bốn rotor.
 
 ```text
-h            = hover_control_signal + hover_signal_bias, với 0 < h < 1
-scale        = min(h, 1 - h)
+h            = hover_control_signal + hover_signal_bias
+scale        = 0.05
 signal_i     = h + scale * a_applied_i
 target_rpm_i = max_rpm * sqrt(signal_i)
 ```
 
-Khoảng tín hiệu khả dụng là `[h - scale, h + scale]`, đối xứng quanh `h`
-và nằm trong `[0, 1]`. Với hiệu chuẩn hiện tại, `h = 0.640625`,
-`scale = 0.359375` và `max_rpm = 6396.667` ở điều kiện danh định.
+Khoảng tín hiệu khả dụng là `[h - 0.05, h + 0.05]`. Mapping yêu cầu
+`h ∈ [0.05, 0.95]` để toàn bộ dải action tạo tín hiệu trong `[0, 1]`.
+Với hiệu chuẩn hiện tại, `h = 0.640625` và `max_rpm = 6396.667`
+ở điều kiện danh định.
 
 | Action một rotor | Tín hiệu mục tiêu | RPM mục tiêu xấp xỉ |
 | ---: | ---: | ---: |
-| −1,0 | 0,2812500 | 3.392,34 |
-| −0,5 | 0,4609375 | 4.342,85 |
+| −1,0 | 0,5906250 | 4.915,97 |
+| −0,5 | 0,6156250 | 5.018,94 |
 | 0,0 | 0,6406250 | 5.119,83 |
-| +0,5 | 0,8203125 | 5.793,53 |
-| +1,0 | 1,0000000 | 6.396,67 |
+| +0,5 | 0,6656250 | 5.218,77 |
+| +1,0 | 0,6906250 | 5.315,88 |
 
 Tại hiệu chuẩn này, `-1` vẫn yêu cầu lực đẩy dương và `0` yêu cầu mức
 hover. Action tuyến tính theo `signal`; RPM mục tiêu thay đổi theo căn bậc hai.
@@ -142,20 +142,20 @@ mục tiêu ở mức hover hiệu dụng, trong khi RPM thực tế bắt đầ
 Motor theo đáp ứng bậc nhất trong miền RPM:
 
 ```text
-dt     = 0.01 s
+dt     = physics_steps_for_this_command / 240 s
 tau    = 0.005 s * motor_time_constant_scale
 alpha  = 1 - exp(-dt / tau)
 rpm_i  = rpm_i + alpha * (target_rpm_i - rpm_i)
 ```
 
-Ở điều kiện danh định, `alpha ≈ 0,8647`. Environment cập nhật RPM một lần mỗi
-control step. PyBullet dùng giá trị RPM đó cho hai physics substep, mỗi substep
-`5 ms`.
+Environment cập nhật RPM một lần mỗi lệnh với thời lượng vật lý của lệnh đó.
+PyBullet lặp mẫu `4, 5, 5, 5, 5` substep tại 240 Hz. Mỗi lệnh kéo dài
+16,67 hoặc 20,83 ms, trung bình 20 ms.
 
 | Stage | Trễ action | Hover bias | Hệ số `tau` | Hệ số lực đẩy |
 | --- | ---: | --- | --- | --- |
 | `takeoff`, `short_reaching`, `attitude_hover` | 0 bước | 0 | 1,00 | 1,00 |
-| `robust_takeoff` | 1 bước (10 ms) | [−0,015; +0,015] | [0,90; 1,10] | [0,95; 1,05] |
+| `robust_takeoff` | 1 lệnh (trung bình 20 ms) | [−0,015; +0,015] | [0,90; 1,10] | [0,95; 1,05] |
 
 Ở `robust_takeoff`, hover bias, hệ số `tau` và hệ số lực đẩy được lấy mẫu
 cho mỗi episode. Stage này còn thay đổi khối lượng và quán tính theo hệ số
@@ -222,7 +222,9 @@ trộn lệnh được áp dụng trong chương trình huấn luyện.
 
 Hai chỉ số sát biên dùng miền giá trị và cửa sổ thời gian khác nhau. Chẳng hạn,
 ở điều kiện danh định, `a_i = -1` được tính là sát biên action, còn tín hiệu
-tương ứng `0.28125` chưa chạm ngưỡng bão hòa của motor. Reward v8 dùng vị trí,
+tương ứng `0.590625` nằm trong vùng vận hành của motor. Dải tín hiệu hẹp
+tăng độ phân giải lệnh quanh hover nhưng giảm lực và mô-men hiệu chỉnh khả dụng.
+Trainer có thể clip mẫu Gaussian vào đúng biên action. Reward v8 dùng vị trí,
 tiếp cận, survival và attitude. Tín hiệu bão hòa được ghi để chẩn đoán.
 
 ## 7. Checkpoint, kiểm tra và chuyển sang ProjectAirSim
@@ -240,7 +242,9 @@ khi các phần còn lại của contract tương thích và đánh giá bằng 
 `--resume` nạp trọng số, khởi tạo curriculum tại stage đã lưu và tạo lượt chạy
 mới. Bộ đếm timestep và lịch exploration bắt đầu lại, nên `action_std` trở
 về `0,60`. Khi chuyển policy sang ProjectAirSim, giữ nguyên thứ tự bốn rotor và
-mapping version 3. Môi trường ProjectAirSim dùng tín hiệu chuẩn hóa sau mapping
+mapping version 5. Cùng một action trong checkpoint mapping v4 tạo tín hiệu
+motor khác nên bộ kiểm tra từ chối nạp checkpoint đó cho mapping hiện tại.
+Môi trường ProjectAirSim dùng tín hiệu chuẩn hóa sau mapping
 cho actuator theo tên, còn PyBullet chuyển tín hiệu đó thành RPM mục tiêu.
 
 Để kiểm tra checkpoint và một action xác định từ observation zero mà không mở
@@ -264,7 +268,8 @@ python -m gym_pybullet_drones.learning.motor_evaluate --checkpoint "checkpoints_
   chứa các hằng số, vòng lặp điều khiển, logging, checkpoint và action xác định.
 - [PPO và ActorCritic](../../../../drone_control/algorithms/ppo.py) định nghĩa
   Gaussian đa biến, phép `tanh`, log-probability và rollout buffer.
-- [Contract motor-transfer](../../../gym_pybullet_drones/motor_transfer.py) và
+- [Mapping motor dùng chung](../../../../drone_control/action_spaces/motor_residual/action_mapping.py),
+  [contract motor-transfer](../../../gym_pybullet_drones/motor_transfer.py) và
   [hiệu chuẩn motor](../../../../config/motor_control.json) xác định thứ tự rotor,
   cận, phép đổi hệ trục và mapping.
 - [Environment motor](../../../gym_pybullet_drones/envs/ProjectAirSimMotorHoverAviary.py),
