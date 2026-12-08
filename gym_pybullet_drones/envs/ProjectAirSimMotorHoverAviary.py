@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+from dataclasses import replace
 import math
 from typing import Any
 
@@ -40,6 +41,7 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
     _ALLOW_FRACTIONAL_CONTROL_STEPS = True
     DEFAULT_CONTROL_FREQUENCY_HZ = 50
     DEFAULT_PHYSICS_FREQUENCY_HZ = 240
+    TAKEOFF_CURRICULUM_HOLD_SECONDS = 2.0
     MOTOR_TIME_CONSTANT_SECONDS = 0.005
     ROTOR_YAW_SIGNS = np.array([-1.0, 1.0, 1.0, -1.0])
 
@@ -53,6 +55,7 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
         curriculum: MotorCurriculum | None = None,
         task_contract: TaskContract = DEFAULT_TASK_CONTRACT,
         reward_config: RewardConfig | None = None,
+        use_takeoff_curriculum_hold: bool = False,
     ) -> None:
         task_contract.validate()
         self.task_contract = task_contract
@@ -85,6 +88,7 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
         self._observation: np.ndarray | None = None
         self._previous_position_error_m: float | None = None
         self._last_status = None
+        self._takeoff_hold_status = None
         self._termination_reason: str | None = None
         self._crashed = False
         self._episode_position_errors: list[float] = []
@@ -111,6 +115,15 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
         if not math.isclose(self.HOVER_RPM, self.hover_rpm, rel_tol=1e-6):
             raise ValueError("URDF HOVER_RPM does not match motor calibration")
         self.success_tracker = SuccessTracker(task_contract, dt=self.dt)
+        self.takeoff_hold_tracker = (
+            SuccessTracker(
+                replace(task_contract, hover_yaw_tolerance_rad=math.radians(30.0)),
+                dt=self.dt,
+                required_sustained_seconds=self.TAKEOFF_CURRICULUM_HOLD_SECONDS,
+                require_motion_stability=False,
+            )
+            if use_takeoff_curriculum_hold else None
+        )
 
     def _actionSpace(self) -> spaces.Box:
         return spaces.Box(-1.0, 1.0, shape=(4,), dtype=np.float32)
@@ -219,13 +232,20 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
                 math.cos(float(self._observation[5]) - self.task_contract.yaw_target_rad),
             )
         )
-        self._last_status = self.success_tracker.update(
+        metrics = dict(
             position_error_m=float(self._observation[12]),
             velocity_norm_mps=float(np.linalg.norm(self._observation[6:9])),
             attitude_norm_rad=float(np.linalg.norm(self._observation[3:5])),
             angular_velocity_norm_radps=float(np.linalg.norm(self._observation[9:12])),
             yaw_error_rad=yaw_error,
         )
+        self._last_status = self.success_tracker.update(**metrics)
+        if (
+            self.takeoff_hold_tracker is not None
+            and self.episode_conditions is not None
+            and self.episode_conditions.stage_name == "takeoff"
+        ):
+            self._takeoff_hold_status = self.takeoff_hold_tracker.update(**metrics)
         if self._last_status.success_event and not self._crashed:
             self._termination_reason = "success"
 
@@ -308,18 +328,23 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
         }
         if self.episode_conditions is not None:
             info["curriculum"] = self._curriculum_info()
+        if self._takeoff_hold_status is not None:
+            info["curriculum_task"] = self._takeoff_hold_status.to_info()
         done = self._computeTerminated() or self._computeTruncated()
         if self.curriculum is not None and done and not self._episode_recorded:
+            success = info["is_success"]
+            if self._takeoff_hold_status is not None:
+                success = self._takeoff_hold_status.success and not self._crashed
             metrics = self.curriculum.record_episode(
                 survived=not self._crashed,
-                success=bool(self._last_status and self._last_status.success),
+                success=success,
                 position_errors_m=np.asarray(self._episode_position_errors),
                 attitude_errors_rad=np.asarray(self._episode_attitude_errors),
             )
             advanced = self.curriculum.advance_if_ready()
             info["curriculum_result"] = {
                 "survived": not self._crashed,
-                "success": bool(self._last_status and self._last_status.success),
+                "success": success,
                 "survival_rate": metrics.survival_rate,
                 "success_rate": metrics.success_rate,
                 "position_rmse_m": metrics.position_rmse_m,
@@ -379,6 +404,7 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
         self._observation = None
         self._previous_position_error_m = None
         self._last_status = None
+        self._takeoff_hold_status = None
         self._termination_reason = None
         self._crashed = False
         self._episode_position_errors.clear()
@@ -386,6 +412,8 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
         self._episode_recorded = False
         self.last_reward_terms = {}
         self.success_tracker.reset()
+        if self.takeoff_hold_tracker is not None:
+            self.takeoff_hold_tracker.reset()
 
         super().reset(seed=seed, options=options)
         p.changeDynamics(

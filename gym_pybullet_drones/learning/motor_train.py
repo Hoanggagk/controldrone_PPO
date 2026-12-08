@@ -52,8 +52,9 @@ MIN_ACTION_STD = 0.1
 MAX_TRAINING_TIMESTEPS = 1_000_000
 UPDATE_TIMESTEP = 2_000
 SAVE_MODEL_FREQ = 100_000
+TRAINING_TASK_CONTRACT = replace(DEFAULT_TASK_CONTRACT, motor_episode_seconds=15.0)
 STEPS_PER_EPISODE = round(
-    DEFAULT_TASK_CONTRACT.motor_episode_seconds
+    TRAINING_TASK_CONTRACT.motor_episode_seconds
     * ProjectAirSimMotorHoverAviary.DEFAULT_CONTROL_FREQUENCY_HZ
 )
 K_EPOCHS = 80
@@ -101,9 +102,10 @@ def make_training_curriculum(*, initial_stage: int = 0, seed: int | None = None)
     stages = tuple(
         replace(
             stage,
-            min_survival_rate=0.85,
+            min_evaluation_episodes=10,
+            min_survival_rate=0.80,
             min_success_rate=0.70,
-            max_position_rmse_m=0.70 if stage.name == "takeoff" else 0.35,
+            max_position_rmse_m=1.10 if stage.name == "takeoff" else 0.35,
             max_attitude_rmse_rad=math.radians(15.0),
         )
         for stage in default_motor_curriculum()
@@ -349,7 +351,11 @@ def train(
         seed=seed,
     )
     env = ProjectAirSimMotorHoverAviary(
-        curriculum=curriculum, gui=gui, record=False
+        curriculum=curriculum,
+        gui=gui,
+        record=False,
+        task_contract=TRAINING_TASK_CONTRACT,
+        use_takeoff_curriculum_hold=True,
     )
     agent = make_agent()
     if resume_path is not None:
@@ -446,12 +452,17 @@ def train(
                     "curriculum", reset_info.get("curriculum", {})
                 )
                 reward_terms = final_info.get("reward_terms", {})
-                task_status = final_info.get("task") or {}
+                curriculum_task = final_info.get("curriculum_task")
+                task_status = curriculum_task or final_info.get("task") or {}
+                required_hold_seconds = (
+                    env.TAKEOFF_CURRICULUM_HOLD_SECONDS if curriculum_task is not None
+                    else env.task_contract.training_sustained_seconds
+                )
                 sustained_seconds = float(task_status.get("sustained_seconds", 0.0))
                 hold_progress = min(
                     100.0,
                     sustained_seconds
-                    / env.task_contract.training_sustained_seconds
+                    / required_hold_seconds
                     * 100.0,
                 )
                 episode_data = {

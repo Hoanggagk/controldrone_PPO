@@ -77,7 +77,7 @@ gián tiếp thông qua cờ lỗi.
 | `collision` | Có tiếp xúc với mặt phẳng. Đặt `terminated=True` và survival bằng 0. |
 | `attitude_limit`, `ground_touch`, `position_limit` | Roll hoặc pitch vượt 45°, `z > -0.2 m` hoặc sai số vị trí vượt 5 m. Đặt `terminated=True` và survival bằng 0. |
 | `success` | Giữ đủ điều kiện và bước không có lỗi. Đặt `terminated=True` và tính đủ bốn thành phần như một bước an toàn. |
-| `timeout` | Chạm giới hạn 10 s khi chưa terminal. Đặt `truncated=True` và vẫn tính reward của bước. |
+| `timeout` | Chạm giới hạn huấn luyện 15 s khi chưa terminal. Đặt `truncated=True` và vẫn tính reward của bước. |
 | Chạm ngân sách `--max-timesteps` | Trainer đánh dấu `truncated` cho transition nếu bước chưa terminal. Reward vẫn là giá trị environment đã trả. |
 
 `SuccessTracker` yêu cầu đồng thời khoảng cách dưới 0,20 m, tốc độ dưới
@@ -96,8 +96,8 @@ terminal cố định khi gặp lỗi.
 
 Nếu drone đứng yên đúng vị trí và tư thế, trường hợp yaw đúng hướng kết
 thúc thành công sau 100 bước, còn trường hợp lệch yaw 20° có thể tiếp tục
-đến timeout ở 500 bước. Với `gamma = 0.995`, tổng reward có chiết khấu
-đến thời điểm dừng là khoảng **86,73** và **192,44** tương ứng. Hai trường
+đến timeout ở 750 bước. Với `gamma = 0.995`, tổng reward có chiết khấu
+đến thời điểm dừng là khoảng **86,73** và **204,65** tương ứng. Hai trường
 hợp giả định cùng bắt đầu ngay tại đích, các đại lượng khác bằng 0 và không
 có lỗi. Phép tính chỉ cộng reward đã nhận, chưa kể bootstrap của critic
 ở timeout. Ví dụ minh họa lý do reward cao và tỷ lệ thành công có thể

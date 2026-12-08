@@ -49,7 +49,7 @@ Nếu tài liệu và source khác nhau, source là giá trị cần dùng.
 | Optimizer   | Critic learning rate |                   `3e-4` |
 | Training    | Chu kỳ update        |           2.000 timestep |
 | Training    | Ngân sách mặc định   |       1.000.000 timestep |
-| Training    | Giới hạn episode     |          500 bước = 10 s |
+| Training    | Giới hạn episode     |          750 bước = 15 s |
 | Checkpoint  | Chu kỳ lưu           |         100.000 timestep |
 | Mô phỏng    | Control / physics    |           50 Hz / 240 Hz |
 
@@ -208,7 +208,7 @@ Thành công được ghi nhận sau 2 s liên tục thỏa các điều kiện:
 - Sai số yaw `< 15 deg`.
 
 Trong PyBullet, episode kết thúc khi success, collision, vượt giới hạn attitude
-hoặc vị trí, chạm đất hoặc timeout sau 10 s. Vận tốc trên 5 m/s tự nó không kết
+hoặc vị trí, chạm đất hoặc timeout sau 15 s. Vận tốc trên 5 m/s tự nó không kết
 thúc episode khi chạy `motor_train.py` hoặc `test_motor.py`. Tiêu chí giữ mục
 tiêu vẫn yêu cầu vận tốc dưới 0,20 m/s. Ở bước kết thúc do lỗi, ba thành phần
 position, approach và attitude vẫn được tính.
@@ -224,12 +224,13 @@ Một policy duy nhất học tuần tự bốn stage:
 | `attitude_hover` | Bắt đầu ngay tại goal, không perturbation.                                                                                                                                             |
 | `robust_takeoff` | `x,y ±0,10 m`, tilt `±5 deg`, velocity `±0,10 m/s`, lực ngoài `±0,50 N`, mass/thrust `0,95–1,05`, motor time constant `0,90–1,10`, noise `0,005`, delay 1 step và hover bias `±0,015`. |
 
-Để chuyển stage cần ít nhất 20 episode trong cửa sổ hiện tại và đồng thời đạt:
+PPO-3R và PPO-4R dùng cùng ngưỡng chuyển stage trong PyBullet. Để chuyển stage,
+cần ít nhất 10 episode trong cửa sổ hiện tại và đồng thời đạt các điều kiện sau.
 
-- Survival rate `>= 0,85`.
+- Survival rate `>= 0,80`.
 - Success rate `>= 0,70`.
 - Attitude RMSE `<= 15 deg`.
-- Position RMSE `<= 0,70 m` ở `takeoff`, `<= 0,35 m` ở stage khác.
+- Position RMSE `<= 1,10 m` ở `takeoff`, `<= 0,35 m` ở stage khác.
 
 Khi chuyển stage, cửa sổ metric được xóa.
 

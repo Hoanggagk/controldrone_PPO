@@ -78,7 +78,8 @@ RNG riêng cho nhiễu cảm biến. Nếu không truyền seed, các RNG đang 
 tục sinh mẫu.
 
 Tần số điều khiển mặc định là 50 Hz và tần số vật lý là 240 Hz. Mỗi nhóm
-5 lệnh chạy `4, 5, 5, 5, 5` bước vật lý. Giới hạn episode là 500 lệnh (10 s).
+5 lệnh chạy `4, 5, 5, 5, 5` bước vật lý. Giới hạn episode huấn luyện PPO-4R là
+750 lệnh (15 s).
 `_computeInfo()` chỉ ghi curriculum khi environment báo `terminated` hoặc
 `truncated`. Cờ `_episode_recorded` bảo đảm kết quả chỉ cộng một lần.
 Khi trainer chạm `--max-timesteps` giữa episode, bước cuối bị đánh dấu
@@ -115,18 +116,27 @@ Xem [cách tạo observation](MOTOR_TRAIN_STATE_SPACE.md).
 
 ## 5. Điều kiện chuyển stage và cách tính metric
 
+Riêng khi huấn luyện PPO-4R ở `takeoff`, Curriculum tính một episode đạt
+khi drone sống sót và duy trì đồng thời khoảng cách đến mục tiêu **< 0,20 m**,
+norm roll/pitch **< 10°** và sai số yaw **< 30°** trong **2 giây liên tục**
+(100 bước ở 50 Hz). Vận tốc tuyến tính và vận tốc góc vẫn được ghi để theo dõi.
+Tiêu chí ở mục 4 tiếp tục quyết định `termination_reason=success` và được
+dùng để đánh giá checkpoint. Các stage sau dùng tiêu chí ở mục 4 cho cả
+thành công của episode và Curriculum.
+
+Hai trainer PPO-3R và PPO-4R dùng chung các ngưỡng dưới đây trong PyBullet.
 `can_advance()` chỉ trả true nếu còn stage tiếp theo và tất cả các điều kiện
 sau đều đạt. Giá trị đúng bằng ngưỡng được chấp nhận.
 
 | Metric của stage hiện tại | Ngưỡng mặc định |
 | --- | --- |
-| `episode_count` | ≥ 20 episode đã được environment ghi nhận |
-| `survival_rate` | ≥ 0,85 |
+| `episode_count` | ≥ 10 episode đã được environment ghi nhận |
+| `survival_rate` | ≥ 0,80 |
 | `success_rate` | ≥ 0,70 |
-| `position_rmse_m` | ≤ 0,70 m ở `takeoff`, ≤ 0,35 m ở các stage còn lại |
+| `position_rmse_m` | ≤ 1,10 m ở `takeoff`, ≤ 0,35 m ở các stage còn lại |
 | `attitude_rmse_rad` | ≤ 15° (khoảng 0,26180 rad) |
 
-Với đúng 20 episode, cần ít nhất 17 episode sống sót và 14 episode thành
+Với đúng 10 episode, cần ít nhất 8 episode sống sót và 7 episode thành
 công, đồng thời cả hai RMSE phải đạt. `can_advance()` chỉ đọc các metric
 trong bảng. Tổng reward được ghi riêng để theo dõi PPO.
 
@@ -147,7 +157,7 @@ Mỗi episode được đặt trọng số bằng nhau dù thời lượng khác
 vào ngưỡng `success`, còn `attitude_rmse_rad` chỉ dùng roll/pitch.
 
 `CurriculumWindow` tích lũy mọi episode đã ghi kể từ khi vào stage.
-Con số 20 là **số episode tối thiểu để xét chuyển stage**, không phải số
+Con số 10 là **số episode tối thiểu để xét chuyển stage**, không phải số
 episode tối đa của cửa sổ. Nếu chưa đạt, episode mới tiếp tục được cộng
 vào thống kê hiện có. Khi đạt, `advance_if_ready()` tăng chỉ số một đơn vị
 và xóa cửa sổ. PPO tiếp tục với policy, optimizer và lịch exploration
@@ -172,7 +182,9 @@ do chưa chuyển stage, đọc `survival_rate`, `success_rate`,
 `position_rmse_m` và `attitude_rmse_rad` theo đúng `stage_name`, rồi
 đối chiếu số episode hoàn tất. Các cột `*_window` phục vụ theo dõi ngắn
 hạn. `hold_progress_percent` là thời gian giữ liên tục ở bước cuối episode
-quy đổi theo mốc 2 s.
+quy đổi theo mốc 2 s. Ở `takeoff` của PPO-4R, `success` và
+`hold_progress_percent` trong CSV phản ánh tiêu chí Curriculum nêu trên.
+Một episode có thể đạt tiêu chí này và kết thúc với `termination_reason=timeout`.
 
 Ở episode vừa kích hoạt chuyển stage, dòng CSV mang tên stage đã dùng để
 chạy episode đó và metric được tính trước khi xóa cửa sổ. Lần reset sau

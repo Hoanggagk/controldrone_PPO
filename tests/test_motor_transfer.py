@@ -143,7 +143,7 @@ class MotorTransferTests(unittest.TestCase):
         self.assertEqual(ACTION_STD_DECAY_FREQ_TIMESTEPS, 250_000)
         self.assertEqual(MIN_ACTION_STD, 0.1)
         self.assertEqual(UPDATE_TIMESTEP, 2_000)
-        self.assertEqual(STEPS_PER_EPISODE, 500)
+        self.assertEqual(STEPS_PER_EPISODE, 750)
         self.assertEqual(K_EPOCHS, 80)
         self.assertEqual(EPS_CLIP, 0.2)
         self.assertEqual(LR_ACTOR, 3e-4)
@@ -156,16 +156,24 @@ class MotorTransferTests(unittest.TestCase):
     def test_pybullet_curriculum_accepts_the_relaxed_takeoff_thresholds(self):
         curriculum = motor_train.make_training_curriculum(seed=7)
         shared = MotorCurriculum(seed=7)
-        for episode in range(20):
+        for stage in curriculum.stages:
+            with self.subTest(stage=stage.name):
+                self.assertEqual(stage.min_evaluation_episodes, 10)
+                self.assertEqual(stage.min_survival_rate, 0.80)
+                self.assertEqual(stage.min_success_rate, 0.70)
+                self.assertEqual(stage.max_attitude_rmse_rad, math.radians(15.0))
+                expected_rmse = 1.10 if stage.name == "takeoff" else 0.35
+                self.assertEqual(stage.max_position_rmse_m, expected_rmse)
+        for episode in range(10):
             metrics = {
-                "survived": episode < 17,
-                "success": episode < 14,
-                "position_errors_m": np.array([0.65]),
-                "attitude_errors_rad": np.array([math.radians(14.0)]),
+                "survived": episode < 8,
+                "success": episode < 7,
+                "position_errors_m": np.array([1.10]),
+                "attitude_errors_rad": np.array([math.radians(15.0)]),
             }
             curriculum.record_episode(**metrics)
             shared.record_episode(**metrics)
-            self.assertEqual(curriculum.can_advance(), episode == 19)
+            self.assertEqual(curriculum.can_advance(), episode == 9)
         self.assertFalse(shared.can_advance())
         self.assertTrue(curriculum.advance_if_ready())
         self.assertEqual(curriculum.current_stage.max_position_rmse_m, 0.35)

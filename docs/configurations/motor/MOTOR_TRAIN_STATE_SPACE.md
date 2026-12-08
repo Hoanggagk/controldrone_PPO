@@ -134,7 +134,7 @@ Mặc định, giữ mục tiêu yêu cầu liên tục đủ 2 s với khoảng
 norm vận tốc tuyến tính dưới 0,20 m/s, norm roll/pitch dưới 10°, norm vận
 tốc góc dưới 15°/s và sai số yaw dưới 15°. Các giới hạn lỗi gồm va chạm,
 roll hoặc pitch vượt 45°, `z > -0,2 m` hoặc sai số vị trí vượt 5 m. Episode
-cũng có thể hết thời lượng 10 s. Các ngưỡng này thuộc nhiệm vụ, không phải
+cũng có thể hết thời lượng 15 s trong huấn luyện. Các ngưỡng này thuộc nhiệm vụ, không phải
 cận observation.
 
 **Trường hợp biên trong mã hiện tại**. Khi bật nhiễu và drone ở rất gần
