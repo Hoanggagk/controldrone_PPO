@@ -18,6 +18,7 @@ import numpy as np
 import torch
 
 from gym_pybullet_drones.envs.ProjectAirSimMotorHoverAviary import (
+    ProjectAirSimMotorHover3RAviary,
     ProjectAirSimMotorHoverAviary,
 )
 from gym_pybullet_drones.motor_transfer import (
@@ -75,8 +76,8 @@ MOTOR_LOG_FIELDS = tuple(
 )
 
 
-def make_run_id(now: datetime | None = None) -> str:
-    return (now or datetime.now()).strftime("pybullet_motor_%Y%m%d_%H%M%S_%f")
+def make_run_id(now: datetime | None = None, *, prefix: str = "pybullet_motor") -> str:
+    return (now or datetime.now()).strftime(f"{prefix}_%Y%m%d_%H%M%S_%f")
 
 
 def should_record_episode(episode_number: int, record_every_episodes: int) -> bool:
@@ -166,6 +167,10 @@ def build_checkpoint_metadata(
         except PackageNotFoundError:
             return None
 
+    reward_weights = asdict(env.reward_config)
+    if env.REWARD_VERSION == ProjectAirSimMotorHover3RAviary.REWARD_VERSION:
+        del reward_weights["approach_weight"]
+
     return {
         "schema_version": CHECKPOINT_SCHEMA_VERSION,
         "policy_type": "motor_level_ppo",
@@ -187,7 +192,7 @@ def build_checkpoint_metadata(
         "observation_schema_version": OBSERVATION_SCHEMA_VERSION,
         "task_contract": env.task_contract.to_metadata(),
         "reward_version": env.REWARD_VERSION,
-        "reward_weights": asdict(env.reward_config),
+        "reward_weights": reward_weights,
         "control_frequency_hz": 1.0 / env.dt,
         "control_dt_seconds": env.dt,
         "ppo_config": {
@@ -255,7 +260,10 @@ def save_checkpoint_with_metadata(
 
 
 def validate_checkpoint(
-    checkpoint_path: Path, *, require_matching_reward: bool = True
+    checkpoint_path: Path,
+    *,
+    require_matching_reward: bool = True,
+    reward_version: int | None = None,
 ) -> dict[str, Any]:
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
@@ -277,7 +285,10 @@ def validate_checkpoint(
         "projectairsim_signal_bounds": {"low": 0.0, "high": 1.0},
     }
     if require_matching_reward:
-        expected["reward_version"] = ProjectAirSimMotorHoverAviary.REWARD_VERSION
+        expected["reward_version"] = (
+            ProjectAirSimMotorHoverAviary.REWARD_VERSION
+            if reward_version is None else reward_version
+        )
     for key, value in expected.items():
         if metadata.get(key) != value:
             raise ValueError(
@@ -288,8 +299,10 @@ def validate_checkpoint(
     return metadata
 
 
-def validate_resume_checkpoint(checkpoint_path: Path) -> dict[str, Any]:
-    return validate_checkpoint(checkpoint_path)
+def validate_resume_checkpoint(
+    checkpoint_path: Path, *, reward_version: int | None = None
+) -> dict[str, Any]:
+    return validate_checkpoint(checkpoint_path, reward_version=reward_version)
 
 
 @torch.no_grad()
@@ -303,8 +316,10 @@ def deterministic_action(agent: PPO, observation: np.ndarray) -> np.ndarray:
     return action
 
 
-def verify_checkpoint(checkpoint_path: Path) -> dict[str, Any]:
-    metadata = validate_resume_checkpoint(checkpoint_path)
+def verify_checkpoint(
+    checkpoint_path: Path, *, reward_version: int | None = None
+) -> dict[str, Any]:
+    metadata = validate_resume_checkpoint(checkpoint_path, reward_version=reward_version)
     agent = make_agent()
     agent.load(str(checkpoint_path))
     deterministic_action(agent, np.zeros(STATE_DIM, dtype=np.float32))
@@ -313,6 +328,7 @@ def verify_checkpoint(checkpoint_path: Path) -> dict[str, Any]:
 
 def train(
     *,
+    environment_type: type[ProjectAirSimMotorHoverAviary] | None = None,
     resume_path: Path | None = None,
     max_timesteps: int = MAX_TRAINING_TIMESTEPS,
     seed: int | None = None,
@@ -331,15 +347,22 @@ def train(
         raise ValueError("monitor_every_episodes must be positive")
     if monitor_rolling_window <= 0:
         raise ValueError("monitor_rolling_window must be positive")
+    env_type = environment_type or ProjectAirSimMotorHoverAviary
     resume_metadata = (
-        validate_resume_checkpoint(resume_path) if resume_path is not None else None
+        validate_resume_checkpoint(resume_path, reward_version=env_type.REWARD_VERSION)
+        if resume_path is not None else None
     )
     if seed is not None:
         np.random.seed(seed)
         torch.manual_seed(seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(seed)
-    run_id = make_run_id()
+    run_prefix = (
+        "pybullet_motor_3r"
+        if env_type is ProjectAirSimMotorHover3RAviary
+        else "pybullet_motor"
+    )
+    run_id = make_run_id(prefix=run_prefix)
     log_dir = LOG_ROOT / run_id
     checkpoint_dir = CHECKPOINT_ROOT / run_id
     log_dir.mkdir(parents=True, exist_ok=False)
@@ -350,7 +373,7 @@ def train(
         if resume_metadata is not None else 0,
         seed=seed,
     )
-    env = ProjectAirSimMotorHoverAviary(
+    env = env_type(
         curriculum=curriculum,
         gui=gui,
         record=False,
@@ -555,9 +578,9 @@ def train(
         env.close()
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(*, description: str | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Train or verify the PyBullet motor policy for ProjectAirSim"
+        description=description or "Train or verify the PyBullet motor policy for ProjectAirSim"
     )
     parser.add_argument("--resume", type=Path, default=None, metavar="CHECKPOINT")
     parser.add_argument("--verify-checkpoint", type=Path, default=None, metavar="CHECKPOINT")
@@ -598,10 +621,18 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def main() -> None:
-    args = parse_args()
+def main(*, environment_type: type[ProjectAirSimMotorHoverAviary] | None = None) -> None:
+    description = (
+        "Train or verify the PPO-3R PyBullet motor policy"
+        if environment_type is ProjectAirSimMotorHover3RAviary else None
+    )
+    args = parse_args(description=description)
     if args.verify_checkpoint is not None:
-        metadata = verify_checkpoint(args.verify_checkpoint)
+        reward_version = None if environment_type is None else environment_type.REWARD_VERSION
+        metadata = verify_checkpoint(
+            args.verify_checkpoint,
+            reward_version=reward_version,
+        )
         print(json.dumps({
             "status": "compatible",
             "checkpoint": str(args.verify_checkpoint),
@@ -610,6 +641,7 @@ def main() -> None:
         }, indent=2))
         return
     final_path = train(
+        environment_type=environment_type,
         resume_path=args.resume,
         max_timesteps=args.max_timesteps,
         seed=args.seed,

@@ -38,6 +38,7 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
     """Train the 13D, four-motor policy used by ProjectAirSim."""
 
     REWARD_VERSION = MOTOR_REWARD_VERSION
+    INCLUDE_APPROACH_REWARD = True
     _ALLOW_FRACTIONAL_CONTROL_STEPS = True
     DEFAULT_CONTROL_FREQUENCY_HZ = 50
     DEFAULT_PHYSICS_FREQUENCY_HZ = 240
@@ -267,6 +268,8 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
             yaw_error_rad=float(yaw) - self.task_contract.yaw_target_rad,
             crashed=self._crashed,
         )
+        if not self.INCLUDE_APPROACH_REWARD:
+            del terms["approach"]
         total = float(sum(terms.values()))
         terms.update(
             total=total,
@@ -436,4 +439,11 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
         )
         info = self._computeInfo()
         return self._observation.copy(), info
+
+
+class ProjectAirSimMotorHover3RAviary(ProjectAirSimMotorHoverAviary):
+    """Use the position, attitude, and survival terms of the motor reward."""
+
+    REWARD_VERSION = 9
+    INCLUDE_APPROACH_REWARD = False
 

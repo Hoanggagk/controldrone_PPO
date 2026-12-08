@@ -12,6 +12,7 @@ import torch
 
 from gym_pybullet_drones.envs.BaseAviary import BaseAviary
 from gym_pybullet_drones.envs.ProjectAirSimMotorHoverAviary import (
+    ProjectAirSimMotorHover3RAviary,
     ProjectAirSimMotorHoverAviary,
 )
 from gym_pybullet_drones.learning import motor_evaluate, motor_train
@@ -236,6 +237,19 @@ class MotorTransferTests(unittest.TestCase):
             validated = validate_resume_checkpoint(checkpoint)
             verified = verify_checkpoint(checkpoint)
             sidecar = metadata_path_for(checkpoint)
+            version_3r = ProjectAirSimMotorHover3RAviary.REWARD_VERSION
+            with self.assertRaisesRegex(ValueError, "reward_version"):
+                verify_checkpoint(checkpoint, reward_version=version_3r)
+            env.REWARD_VERSION = version_3r
+            metadata_3r = build_checkpoint_metadata(
+                env, curriculum, run_id="test_3r", episode=0, timestep=0
+            )
+            self.assertNotIn("approach_weight", metadata_3r["reward_weights"])
+            sidecar.write_text(json.dumps(metadata_3r), encoding="utf-8")
+            verified_3r = verify_checkpoint(checkpoint, reward_version=version_3r)
+            self.assertEqual(verified_3r["reward_version"], version_3r)
+            with self.assertRaisesRegex(ValueError, "reward_version"):
+                validate_resume_checkpoint(checkpoint)
             sidecar.write_text(
                 json.dumps({**metadata, "policy_distribution": "tanh_squashed_gaussian"}),
                 encoding="utf-8",
@@ -357,6 +371,7 @@ class MotorTransferTests(unittest.TestCase):
         env.goal_position_ned = np.array([0.0, 0.0, -2.0])
         env.task_contract = DEFAULT_TASK_CONTRACT
         env.success_tracker = SuccessTracker(env.task_contract, dt=0.01)
+        env.takeoff_hold_tracker = None
         env._observation = np.zeros(13, dtype=np.float32)
         env._observation[:3] = env.goal_position_ned
         env._observation[6] = 6.0
@@ -401,6 +416,21 @@ class MotorTransferTests(unittest.TestCase):
             self.assertEqual(env._previous_position_error_m, 0.25)
             env._computeReward()
             self.assertEqual(env.last_reward_terms["approach"], 0.0)
+
+        env_3r = object.__new__(ProjectAirSimMotorHover3RAviary)
+        env_3r.__dict__.update(env.__dict__)
+        env_3r._previous_position_error_m = 1.0
+        with (
+            patch.object(env_3r, "_getDroneStateVector", return_value=state),
+            patch.object(env_3r, "_check_failure"),
+            patch.object(env_3r, "_update_success"),
+        ):
+            total_3r = env_3r._computeReward()
+
+        self.assertAlmostEqual(total_3r, total - 1.5)
+        self.assertNotIn("approach", env_3r.last_reward_terms)
+        for term in ("position", "attitude", "survival"):
+            self.assertEqual(env_3r.last_reward_terms[term], env.last_reward_terms[term])
 
 
 if __name__ == "__main__":

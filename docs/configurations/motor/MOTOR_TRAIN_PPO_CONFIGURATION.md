@@ -8,6 +8,18 @@ Tài liệu này mô tả đúng profile PPO motor-transfer được chạy bằ
 python -m gym_pybullet_drones.learning.motor_train
 ```
 
+Biến thể PPO-3R dùng cùng vòng huấn luyện PyBullet và tính tổng phần thưởng
+vị trí, tư thế và duy trì hoạt động. Chương trình trên tiếp tục chạy PPO-4R.
+
+```powershell
+python -m gym_pybullet_drones.learning.motor_train_3r --seed 42
+```
+
+Các lượt PPO-3R mang tiền tố `pybullet_motor_3r_`. Checkpoint dùng
+`reward_version = 9` và cần đúng điểm chạy khi dùng `--resume` hoặc
+`--verify-checkpoint`. Evaluator PyBullet hiện chấm cả hai biến thể với
+cùng hàm phần thưởng 4R và báo phiên bản phần thưởng huấn luyện riêng.
+
 Profile này huấn luyện trong PyBullet nhưng tạo checkpoint có cùng kiến trúc
 policy và contract với phương pháp `motor_residual` của ProjectAirSim. Đây là
 profile riêng, không dùng cấu hình PPO lịch sử 12D trong `train_hover.py`.
