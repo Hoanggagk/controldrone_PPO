@@ -17,6 +17,7 @@ from gym_pybullet_drones.motor_transfer import (
     MotorCurriculum,
     OBSERVATION_LAYOUT,
     REWARD_VERSION as MOTOR_REWARD_VERSION,
+    REWARD_VERSION_3R,
     RewardConfig,
     SuccessTracker,
     TaskContract,
@@ -265,7 +266,7 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
             previous_position_error_m=self._previous_position_error_m,
             roll_rad=float(roll),
             pitch_rad=float(pitch),
-            yaw_error_rad=float(yaw) - self.task_contract.yaw_target_rad,
+            yaw_rad=float(yaw),
             crashed=self._crashed,
         )
         if not self.INCLUDE_APPROACH_REWARD:
@@ -444,6 +445,6 @@ class ProjectAirSimMotorHoverAviary(BaseRLAviary):
 class ProjectAirSimMotorHover3RAviary(ProjectAirSimMotorHoverAviary):
     """Use the position, attitude, and survival terms of the motor reward."""
 
-    REWARD_VERSION = 9
+    REWARD_VERSION = REWARD_VERSION_3R
     INCLUDE_APPROACH_REWARD = False
 

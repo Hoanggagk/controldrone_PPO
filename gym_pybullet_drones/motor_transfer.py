@@ -25,6 +25,7 @@ from drone_control.action_spaces.motor_residual.curriculum import (  # noqa: E40
 )
 from drone_control.action_spaces.motor_residual.reward import (  # noqa: E402
     REWARD_VERSION as REWARD_VERSION,
+    REWARD_VERSION_3R as REWARD_VERSION_3R,
     RewardConfig as RewardConfig,
     ppo_4r_terms as ppo_4r_terms,
 )

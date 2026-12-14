@@ -5,7 +5,7 @@
 `gym_pybullet_drones.learning.motor_train` huấn luyện một policy PPO điều
 khiển bốn rotor để tiếp cận và giữ ổn định tại điểm đặt trong PyBullet.
 `ProjectAirSimMotorHoverAviary` gọi hàm `ppo_4r_terms()` dùng chung với
-môi trường ProjectAirSim. Cấu hình đang dùng là **reward v8**, với điểm
+môi trường ProjectAirSim. Cấu hình đang dùng là **reward v10**, với điểm
 đặt mặc định `[0, 0, -2]` m trong NED và hướng đặt `yaw_target = 0 rad`.
 
 Mỗi control step kéo dài trung bình 20 ms. Sau khi áp lệnh motor qua 4 hoặc 5
@@ -22,12 +22,11 @@ Xem [cấu hình PPO tổng thể](../MOTOR_TRAIN_PPO_CONFIGURATION.md),
 
 ```text
 d_t          = norm_2(position_ned_t - goal_position_ned)
-yaw_error_t  = remainder(yaw_t - yaw_target, 2*pi)
 
 r_position   = max(0, 1 - d_t / 0.50)
 r_approach   = 2.0 * (d_previous - d_t)
 r_survival   = 0.10 nếu bước không gặp lỗi, bằng 0 nếu crashed
-r_attitude   = -0.15 * (abs(roll_t) + abs(pitch_t) + abs(yaw_error_t))
+r_attitude   = -0.15 * (abs(roll_t) + abs(pitch_t) + abs(yaw_t))
 
 r_t          = r_position + r_approach + r_survival + r_attitude
 ```
@@ -37,7 +36,7 @@ r_t          = r_position + r_approach + r_survival + r_attitude
 | `position` | `position_radius_m = 0.50` m | Giảm tuyến tính từ 1 tại đích xuống 0 khi `d_t ≥ 0,50 m`. Thành phần này không âm. |
 | `approach` | `approach_weight = 2.0` | Tích cực khi khoảng cách giảm, âm khi khoảng cách tăng và bằng 0 khi đứng yên hoặc chỉ di chuyển trên mặt cầu cùng khoảng cách. |
 | `survival` | `survival_reward = 0.10` | Thưởng mỗi bước không có lỗi kết thúc. Bước thành công và bước timeout vẫn nhận khoản này nếu không gặp lỗi. |
-| `attitude` | `attitude_weight = 0.15` | Phạt tổng độ lớn roll, pitch và sai số yaw tính bằng radian. Sai số yaw dùng góc ngắn nhất trong `[-π, π]`. |
+| `attitude` | `attitude_weight = 0.15` | Phạt tổng trị tuyệt đối của các góc roll, pitch và yaw đo được, tính bằng radian. |
 
 Khi reset, environment lưu khoảng cách thật ban đầu làm `d_previous`.
 Vì vậy bước điều khiển đầu tiên có thể nhận thưởng tiếp cận nếu drone đã
@@ -52,7 +51,7 @@ thế đúng và bước không gặp lỗi, reward bằng 1,10. Một bước t
 
 ### Ví dụ tính một bước
 
-Các trường hợp sau giả định roll, pitch và sai số yaw bằng 0, trừ khi được
+Các trường hợp sau giả định roll, pitch và yaw bằng 0, trừ khi được
 ghi rõ trong cột tình huống.
 
 | Tình huống | `d_previous` (m) | `d_t` (m) | Position | Approach | Survival | Attitude | Tổng |
@@ -87,7 +86,7 @@ gồm nhiễu ở `robust_takeoff`. Vận tốc vượt 5 m/s tự nó không k�
 episode trong environment PyBullet này.
 
 Các giá trị tốc độ tuyến tính, tốc độ góc, RPM, thay đổi action và tỷ lệ
-bão hòa motor không có hệ số phạt trực tiếp trong reward v8. Tốc độ vẫn
+bão hòa motor không có hệ số phạt trực tiếp trong reward v10. Tốc độ vẫn
 ảnh hưởng tiêu chí giữ mục tiêu. Lỗi kết thúc chỉ bỏ khoản survival của
 bước đó. Hàm không thêm thưởng riêng khi hoàn thành hoặc khoản phạt
 terminal cố định khi gặp lỗi.
@@ -133,7 +132,7 @@ ra, dictionary này chứa các chẩn đoán sau. Chúng được thêm **sau k
 | `position_error_m` | Khoảng cách vật lý đến đích |
 | `velocity_norm_mps` | Norm vận tốc tuyến tính từ trạng thái vật lý |
 | `angular_rate_norm_radps` | Norm vận tốc góc từ trạng thái vật lý |
-| `attitude_error_rad` | Norm roll/pitch. Khoản phạt attitude dùng thêm sai số yaw. |
+| `attitude_error_rad` | Norm roll/pitch. Khoản phạt attitude dùng thêm độ lớn yaw. |
 | `saturation_fraction` | Tỷ lệ rotor có tín hiệu motor mục tiêu ≤ 0,02 hoặc ≥ 0,98, theo `saturation_margin` mặc định |
 
 `log_dir/hover_motor_transfer/<run_id>/training.csv` ghi `reward` là tổng
@@ -158,7 +157,7 @@ environment với mặc định và CLI không có cờ chỉnh các hệ số r
 Các hệ số phải hữu hạn và không âm. Bán kính vị trí và hệ số approach phải
 dương, còn `saturation_margin` thuộc `[0, 0.5)`.
 
-Sidecar `.pth.json` lưu `reward_version` và bộ tham số tại
+Sidecar `.pth.json` lưu `reward_version` (v10 cho PPO-4R và v11 cho PPO-3R) và bộ tham số tại
 `reward_weights`. `--resume` và `--verify-checkpoint` kiểm tra reward
 version cùng các contract liên quan. Bộ kiểm tra version không so sánh
 từng hệ số trong `reward_weights`. Khi resume, trainer dựng environment
@@ -182,4 +181,4 @@ bản đánh giá để đối chiếu.
 - [Evaluator PyBullet](../../../gym_pybullet_drones/learning/motor_evaluate.py)
   tổng hợp reward và phiên bản reward khi đánh giá.
 - [Kiểm thử reward](../../../../tests/action_spaces/motor_residual/test_reward.py)
-  đối chiếu công thức, sai số yaw, survival và các trường chẩn đoán.
+  đối chiếu công thức, góc yaw, survival và các trường chẩn đoán.

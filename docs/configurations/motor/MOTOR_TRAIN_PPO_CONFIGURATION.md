@@ -16,7 +16,7 @@ python -m gym_pybullet_drones.learning.motor_train_3r --seed 42
 ```
 
 Các lượt PPO-3R mang tiền tố `pybullet_motor_3r_`. Checkpoint dùng
-`reward_version = 9` và cần đúng điểm chạy khi dùng `--resume` hoặc
+`reward_version = 11` và cần đúng điểm chạy khi dùng `--resume` hoặc
 `--verify-checkpoint`. Evaluator PyBullet hiện chấm cả hai biến thể với
 cùng hàm phần thưởng 4R và báo phiên bản phần thưởng huấn luyện riêng.
 
@@ -190,7 +190,7 @@ sang `policy_old` và buffer được xóa.
 Do đó sàn 0,1 không đạt tới trong một run mặc định 1.000.000 timestep. Lịch
 theo timestep giúp episode crash sớm không làm exploration giảm nhanh hơn.
 
-## 8. Reward version 8 (PPO-4R)
+## 8. Reward version 10 (PPO-4R)
 
 PyBullet và ProjectAirSim cùng dùng reward dựa trên PPO-4R ở Mục 2.3.3,
 phương trình (6)–(10) của bài báo, với yaw được bổ sung vào thành phần Attitude.
@@ -202,9 +202,9 @@ Reward tổng là tổng bốn thành phần.
 | Position | `max(0, 1 - d_t / 0,5)` |
 | Approach | `2,0 * (d_(t-1) - d_t)` |
 | Survival | `0,1` nếu bước thực thi an toàn, `0` nếu kết thúc do lỗi |
-| Attitude | `-0,15 * (abs(roll) + abs(pitch) + abs(yaw_error))` |
+| Attitude | `-0,15 * (abs(roll) + abs(pitch) + abs(yaw))` |
 
-`yaw_error` là sai số `yaw - yaw_target` quy về khoảng `[-π, π]`.
+Thành phần attitude dùng góc yaw đo được theo radian.
 Bán kính reward vị trí là `0,5 m`. Cấu hình motor dùng hệ số approach `2,0`
 và attitude `0,15`. Survival `0,1` mỗi bước lấy trực tiếp từ bài báo.
 Công thức áp dụng trực tiếp cho từng lệnh ở 50 Hz, với
@@ -263,11 +263,11 @@ checkpoints_motor_transfer/<run_id>/
 ```
 
 File `.pth` chứa `state_dict` của policy. Sidecar `.pth.json` schema 9 lưu
-observation/action contract, reward version 8, PPO config, curriculum stage,
+observation/action contract, reward version 10, PPO config, curriculum stage,
 calibration, simulator config, runtime version và source fingerprint.
 
 `--resume` yêu cầu sidecar có `action_mapping_version = 5` và
-`reward_version = 8`. Sau khi kiểm tra contract,
+`reward_version = 10`. Sau khi kiểm tra contract,
 nó nạp trọng số policy và khởi tạo curriculum
 tại stage đã lưu. Nó tạo run mới và **không khôi phục** optimizer state, rollout
 buffer, cửa sổ curriculum, timestep/episode counter hoặc lịch `action_std`;
