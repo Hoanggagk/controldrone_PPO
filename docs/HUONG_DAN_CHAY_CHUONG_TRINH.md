@@ -123,6 +123,7 @@ Chạy từ thư mục `drone-control-using-reinforcement-learning`. Giữ file
   --speed 0.25
 ```
 
+
 `test_motor.py` mặc định mở GUI và chạy một episode với seed 42. Console
 in action của bốn rotor và trạng thái drone ở mỗi bước, sau đó in tổng
 reward và nguyên nhân kết thúc. Dùng `--no-trace` để ẩn log từng bước hoặc
@@ -234,6 +235,9 @@ Chỉ chạy khi đã kiểm tra scene, calibration, control clock và checkpoin
 cd "D:\thacsi\Control_drone\quad_Tiep_can_va_giucanbang_PPO - Copy"
 & "D:\software\miniconda\python.exe" -m drone_control.action_spaces.motor_residual.evaluate --checkpoint "drone-control-using-reinforcement-learning\checkpoints_motor_transfer\<run_id>\<checkpoint>.pth" --episodes 1 --seed 42
 ```
+
+cd "D:\thacsi\Control_drone\quad_Tiep_can_va_giucanbang_PPO - Copy"
+& "D:\software\miniconda\python.exe" -m drone_control.action_spaces.motor_residual.evaluate --checkpoint "drone-control-using-reinforcement-learning\checkpoints_motor_transfer\pybullet_motor_20261208_094916_911405\final_episode_001794_step_001000000.pth" --episodes 5 --seed 42
 
 Evaluator ghi JSON mới trong `evaluation_results/`. Các pilot cũ dùng curriculum,
 reward version và checkpoint schema trước reach-and-hold không được resume cho
